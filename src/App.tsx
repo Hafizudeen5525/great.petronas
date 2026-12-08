@@ -204,29 +204,43 @@ export default function App() {
     [entitySummaries, selectedEntity]
   );
 
-  const movementSummary = useMemo(() => {
-    const rankedMovers = [...entitySummaries].sort(
+  const biggestMover = useMemo(() => {
+    if (entitySummaries.length === 0) return null;
+    return [...entitySummaries].sort(
       (a, b) => Math.abs(b.dailyChange) - Math.abs(a.dailyChange)
-    );
-    const biggestMover = rankedMovers[0] ?? null;
-    const totalGrossMove = rankedMovers.reduce(
-      (acc, item) => acc + Math.abs(item.dailyChange),
-      0
-    );
-    const driverSharePct =
-      biggestMover && totalGrossMove > 0
-        ? (Math.abs(biggestMover.dailyChange) / totalGrossMove) * 100
-        : 0;
-    return {
-      rankedMovers,
-      biggestMover,
-      driverSharePct,
-    };
+    )[0];
   }, [entitySummaries]);
 
-  const displayMover = selectedEntity
-    ? activeEntitySummary
-    : movementSummary.biggestMover;
+  const displayMover = selectedEntity ? activeEntitySummary : biggestMover;
+
+  const formatRemarkCause = (raw: string): string => {
+    let cleaned = raw
+      .trim()
+      .replace(/^(?:p&l\s+movement\s+is\s+due\s+to|movement\s+is\s+due\s+to|due\s+to)\s+/i, '')
+      .replace(/[.]+$/, '')
+      .trim();
+    if (!cleaned || cleaned.toLowerCase().startsWith('no remarks recorded')) {
+      return 'EOD mark-to-market revaluation';
+    }
+    if (
+      cleaned.length > 1 &&
+      cleaned[0] === cleaned[0].toUpperCase() &&
+      cleaned[1] === cleaned[1].toLowerCase() &&
+      cleaned[1] !== cleaned[1].toUpperCase()
+    ) {
+      cleaned = cleaned[0].toLowerCase() + cleaned.slice(1);
+    }
+    return cleaned;
+  };
+
+  const formatSignedMil = (val: number): string => {
+    const sign = val > 0 ? '+' : val < 0 ? '-' : '';
+    const abs = Math.abs(val);
+    if (abs >= 1_000_000) {
+      return `${sign}${(abs / 1_000_000).toFixed(2)} mil`;
+    }
+    return `${sign}${formatCurrency(abs, true)}`;
+  };
 
   const handleUpdateEntityLimit = (entity: string, limit: number) => {
     setEntityLimits((prev) => ({
@@ -1106,11 +1120,11 @@ export default function App() {
                     </div>
                   </section>
 
-                  {/* 1b. Overall Movement Remarks (Biggest Driver & EOD Desk Commentary) */}
+                  {/* 1b. Overall Movement Remarks */}
                   {displayMover && (
                     <section
                       aria-label="Overall Movement Remarks"
-                      className="bg-white border border-slate-200 rounded-2xl shadow-sm p-4 lg:p-5"
+                      className="bg-white border border-slate-200 rounded-2xl shadow-sm px-5 py-4"
                     >
                       <AnimatePresence mode="wait">
                         <motion.div
@@ -1119,88 +1133,71 @@ export default function App() {
                           animate={{ opacity: 1, y: 0 }}
                           exit={{ opacity: 0, y: -6 }}
                           transition={{ duration: 0.18 }}
-                          className="flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                          className="flex items-start sm:items-center gap-3.5"
                         >
-                          <div className="flex items-start gap-3.5 min-w-0 flex-1">
-                            <div className="w-9 h-9 rounded-xl bg-[#E6F6F5] text-[#007A76] flex items-center justify-center shrink-0 mt-0.5">
-                              <MessageSquareText className="w-4 h-4" />
-                            </div>
-
-                            <div className="min-w-0 flex-1">
-                              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                                <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                                  {selectedEntity
-                                    ? `${selectedEntity} Movement Remark`
-                                    : 'Overall Movement'}
-                                </span>
-                                <InfoTip text="Highlights the entity driving the largest day-over-day P&L change and its latest EOD desk remark." />
-                                <span className="text-slate-300" aria-hidden="true">
-                                  ·
-                                </span>
-                                <span className="text-xs font-semibold text-slate-800">
-                                  {selectedEntity ? 'Driver:' : 'Biggest Driver:'}{' '}
-                                  <button
-                                    type="button"
-                                    onClick={() => handleEntityToggle(displayMover.entity)}
-                                    className="text-[#007A76] hover:underline font-bold cursor-pointer"
-                                  >
-                                    {displayMover.entity}
-                                  </button>
-                                </span>
-                                <span
-                                  className={`inline-flex items-center gap-1 text-xs font-bold tabular-nums ${
-                                    displayMover.dailyChange >= 0
-                                      ? 'text-[#00A19C]'
-                                      : 'text-red-600'
-                                  }`}
-                                >
-                                  {formatSignedCurrency(displayMover.dailyChange, true)} (
-                                  {formatSignedPercent(displayMover.dailyChangePct)})
-                                </span>
-                                {!selectedEntity && movementSummary.driverSharePct > 0 && (
-                                  <span className="text-[11px] text-slate-500 tabular-nums">
-                                    {movementSummary.driverSharePct.toFixed(0)}% of gross move
-                                  </span>
-                                )}
-                              </div>
-
-                              <p className="mt-1.5 text-sm font-medium text-slate-800 leading-snug">
-                                {displayMover.latestRemarks}
-                              </p>
-                            </div>
+                          <div className="w-9 h-9 rounded-xl bg-[#E6F6F5] text-[#007A76] flex items-center justify-center shrink-0">
+                            <MessageSquareText className="w-4 h-4" />
                           </div>
 
-                          {!selectedEntity && movementSummary.rankedMovers.length > 1 && (
-                            <div className="flex flex-wrap items-center gap-2 lg:border-l lg:border-slate-100 lg:pl-4 shrink-0">
-                              {movementSummary.rankedMovers.map((m, idx) => {
-                                const isPos = m.dailyChange >= 0;
-                                return (
-                                  <button
-                                    key={m.entity}
-                                    type="button"
-                                    onClick={() => handleEntityToggle(m.entity)}
-                                    title={`${m.entity}: ${m.latestRemarks}`}
-                                    className={`px-2.5 py-1.5 rounded-xl border text-left transition-colors cursor-pointer ${
-                                      idx === 0
-                                        ? 'bg-[#E6F6F5]/60 border-[#00A19C]/40 hover:border-[#00A19C]'
-                                        : 'bg-slate-50 border-slate-200/80 hover:border-slate-300'
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                              <span>Movement Remarks</span>
+                              <InfoTip text="Automatically summarizes the main driver of today's P&L movement from the largest moving entity's EOD remark." />
+                            </div>
+                            <p className="mt-1 text-sm text-slate-700 leading-relaxed">
+                              {selectedEntity ? (
+                                <>
+                                  The main driver for{' '}
+                                  <span className="font-bold text-slate-900">
+                                    {displayMover.entity}
+                                  </span>{' '}
+                                  is caused by{' '}
+                                  <span className="font-semibold text-slate-900">
+                                    {formatRemarkCause(displayMover.latestRemarks)}
+                                  </span>
+                                  , moving the portfolio by{' '}
+                                  <span
+                                    className={`font-bold tabular-nums ${
+                                      displayMover.dailyChange >= 0
+                                        ? 'text-[#007A76]'
+                                        : 'text-red-600'
                                     }`}
                                   >
-                                    <span className="block text-[10px] font-bold text-slate-600 leading-none">
-                                      {m.entity}
-                                    </span>
-                                    <span
-                                      className={`block mt-1 text-xs font-bold tabular-nums leading-none ${
-                                        isPos ? 'text-[#007A76]' : 'text-red-600'
-                                      }`}
-                                    >
-                                      {formatSignedCurrency(m.dailyChange, true)}
-                                    </span>
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          )}
+                                    {formatSignedMil(displayMover.dailyChange)}
+                                  </span>{' '}
+                                  <span className="text-xs text-slate-500 tabular-nums">
+                                    ({formatSignedPercent(displayMover.dailyChangePct)})
+                                  </span>
+                                  .
+                                </>
+                              ) : (
+                                <>
+                                  The main driver is caused by{' '}
+                                  <span className="font-semibold text-slate-900">
+                                    {formatRemarkCause(displayMover.latestRemarks)}
+                                  </span>
+                                  , mainly affecting{' '}
+                                  <span className="font-bold text-slate-900">
+                                    {displayMover.entity}
+                                  </span>{' '}
+                                  portfolio by{' '}
+                                  <span
+                                    className={`font-bold tabular-nums ${
+                                      displayMover.dailyChange >= 0
+                                        ? 'text-[#007A76]'
+                                        : 'text-red-600'
+                                    }`}
+                                  >
+                                    {formatSignedMil(displayMover.dailyChange)}
+                                  </span>{' '}
+                                  <span className="text-xs text-slate-500 tabular-nums">
+                                    ({formatSignedPercent(displayMover.dailyChangePct)})
+                                  </span>
+                                  .
+                                </>
+                              )}
+                            </p>
+                          </div>
                         </motion.div>
                       </AnimatePresence>
                     </section>
