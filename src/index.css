@@ -1,0 +1,42 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Inter", system-ui, -apple-system, sans-serif;
+  --font-sans: "Inter", system-ui, -apple-system, sans-serif;
+  --font-mono: "Inter", system-ui, -apple-system, sans-serif;
+
+  --color-petronas-emerald: #00A19C;
+  --color-petronas-teal: #007A76;
+  --color-petronas-deep: #004E4B;
+  --color-petronas-aqua: #2EC4B6;
+  --color-petronas-mist: #E6F6F5;
+  --color-petronas-slate: #0F172A;
+}
+
+@layer base {
+  html,
+  body {
+    font-family: "Inter", system-ui, -apple-system, sans-serif;
+    color: #0F172A;
+    background-color: #F1F5F9;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.custom-scrollbar::-webkit-scrollbar {
+  height: 8px;
+  width: 8px;
+}
+.custom-scrollbar::-webkit-scrollbar-track {
+  background: #f1f5f9;
+}
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 4px;
+}
+.custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
