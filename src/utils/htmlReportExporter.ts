@@ -573,9 +573,11 @@ export function buildInteractiveHtmlDocument(
 
     function renderSpeedometerSvg(mdd) {
       var cx = 90, cy = 78, r = 56;
-      var tip = polar(cx, cy, r - 8, mdd.utilizationPct, 120);
-      var lft = polar(cx, cy, 4, Math.max(0, mdd.utilizationPct - 60), 120);
-      var rgt = polar(cx, cy, 4, Math.min(120, mdd.utilizationPct + 60), 120);
+      var clampedPct = Math.max(0, Math.min(120, mdd.utilizationPct));
+      var rad = Math.PI * (1 - clampedPct / 120);
+      var tip = { x: cx + (r - 8) * Math.cos(rad), y: cy - (r - 8) * Math.sin(rad) };
+      var lft = { x: cx + 3.5 * Math.cos(rad + Math.PI / 2), y: cy - 3.5 * Math.sin(rad + Math.PI / 2) };
+      var rgt = { x: cx + 3.5 * Math.cos(rad - Math.PI / 2), y: cy - 3.5 * Math.sin(rad - Math.PI / 2) };
       var hex = mdd.healthStatus === 'breach' ? '#DC2626' : (mdd.healthStatus === 'warning' ? '#D97706' : '#00A19C');
       var txtHex = mdd.healthStatus === 'breach' ? '#DC2626' : (mdd.healthStatus === 'warning' ? '#D97706' : '#0F172A');
       var t75 = polar(cx, cy, r, 75, 120), t75o = polar(cx, cy, r + 6, 75, 120);

@@ -120,9 +120,20 @@ function buildReportSvg(input: DashboardReportInput): string {
   const gCx = 1249;
   const gCy = 166;
   const gR = 44;
-  const needleTip = polar(gCx, gCy, gR - 7, activeMddMetrics.utilizationPct);
-  const needleLeft = polar(gCx, gCy, 3, Math.max(0, activeMddMetrics.utilizationPct - 60));
-  const needleRight = polar(gCx, gCy, 3, Math.min(120, activeMddMetrics.utilizationPct + 60));
+  const clampedNeedlePct = Math.max(0, Math.min(120, activeMddMetrics.utilizationPct));
+  const needleRad = Math.PI * (1 - clampedNeedlePct / 120);
+  const needleTip = {
+    x: gCx + (gR - 7) * Math.cos(needleRad),
+    y: gCy - (gR - 7) * Math.sin(needleRad),
+  };
+  const needleLeft = {
+    x: gCx + 3 * Math.cos(needleRad + Math.PI / 2),
+    y: gCy - 3 * Math.sin(needleRad + Math.PI / 2),
+  };
+  const needleRight = {
+    x: gCx + 3 * Math.cos(needleRad - Math.PI / 2),
+    y: gCy - 3 * Math.sin(needleRad - Math.PI / 2),
+  };
   const healthLabel =
     activeMddMetrics.healthStatus === 'breach'
       ? 'Breached'

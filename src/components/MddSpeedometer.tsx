@@ -1,5 +1,5 @@
-import React from 'react';
-import { motion } from 'motion/react';
+import React, { useEffect } from 'react';
+import { motion, useSpring, useTransform } from 'motion/react';
 import { LimitHealthStatus } from '../types/pnl';
 
 interface MddSpeedometerProps {
@@ -26,6 +26,14 @@ function polarPoint(cx: number, cy: number, radius: number, rad: number) {
   };
 }
 
+function buildNeedlePoints(pct: number): string {
+  const rad = pctToRad(pct);
+  const tip = polarPoint(CX, CY, R - 11, rad);
+  const left = polarPoint(CX, CY, 3.2, rad + Math.PI / 2);
+  const right = polarPoint(CX, CY, 3.2, rad - Math.PI / 2);
+  return `${left.x.toFixed(2)},${left.y.toFixed(2)} ${right.x.toFixed(2)},${right.y.toFixed(2)} ${tip.x.toFixed(2)},${tip.y.toFixed(2)}`;
+}
+
 function describeArc(
   cx: number,
   cy: number,
@@ -47,9 +55,13 @@ export const MddSpeedometer: React.FC<MddSpeedometerProps> = ({
   limitLabel,
 }) => {
   const clampedForNeedle = Math.max(0, Math.min(MAX_PCT, utilizationPct));
-  // Angle in degrees relative to straight left (-90deg from vertical up = 0%)
-  // Straight up (12 o'clock) = 0deg, 0% = -90deg, 120% = +90deg
-  const needleRotationDeg = -90 + (clampedForNeedle / MAX_PCT) * 180;
+  const animatedPct = useSpring(clampedForNeedle, { stiffness: 150, damping: 20 });
+
+  useEffect(() => {
+    animatedPct.set(clampedForNeedle);
+  }, [animatedPct, clampedForNeedle]);
+
+  const needlePoints = useTransform(animatedPct, (pct) => buildNeedlePoints(pct));
 
   const greenArc = describeArc(CX, CY, R, 0, 75);
   const amberArc = describeArc(CX, CY, R, 75, 100);
@@ -172,18 +184,8 @@ export const MddSpeedometer: React.FC<MddSpeedometerProps> = ({
           0%
         </text>
 
-        {/* Animated Needle */}
-        <motion.g
-          initial={false}
-          animate={{ rotate: needleRotationDeg }}
-          transition={{ type: 'spring', stiffness: 140, damping: 18 }}
-          style={{ originX: `${CX}px`, originY: `${CY}px` }}
-        >
-          <polygon
-            points={`${CX - 3},${CY} ${CX + 3},${CY} ${CX},${CY - R + 12}`}
-            fill={needleColor}
-          />
-        </motion.g>
+        {/* Animated Needle (exact SVG coordinate space around CX, CY) */}
+        <motion.polygon points={needlePoints} fill={needleColor} />
         <circle
           cx={CX}
           cy={CY}
