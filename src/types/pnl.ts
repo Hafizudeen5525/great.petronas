@@ -4,7 +4,7 @@ export type StatusFilter = 'ALL' | PnlStatusType;
 
 export type LimitHealthStatus = 'within' | 'warning' | 'breach';
 
-export type GroupLimitMode = 'sum' | 'custom';
+export type GroupLimitMode = 'gerl' | 'sum' | 'custom';
 
 export type CurrencyCode = 'USD' | 'MYR' | 'CAD';
 

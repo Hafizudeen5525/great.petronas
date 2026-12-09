@@ -290,7 +290,7 @@ export const HistoricalPnlCharts: React.FC<HistoricalPnlChartsProps> = ({
                       : 'text-slate-500 hover:text-slate-800'
                   }`}
                 >
-                  {opt === 'ALL' ? 'Combined' : opt}
+                  {opt === 'ALL' ? 'Total P&L' : opt}
                 </button>
               );
             })}

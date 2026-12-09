@@ -13,15 +13,18 @@ import {
 } from '../types/pnl';
 
 export const DEFAULT_ENTITY_MDD_LIMITS: Record<string, number> = {
-  PLL: 25_000_000,
-  PETCO: 45_000_000,
-  PEGT: 35_000_000,
-  PLI: 25_000_000,
-  PECL: 30_000_000,
-  PRefChem: 35_000_000,
+  PETCO: 1_011_020_000,
+  PLL: 548_570_000,
+  PEGT: 620_350_000,
+  PECL: 27_600_000,
+  PRefChem: 479_950_000,
+  PLI: 26_030_000,
 };
 
 export const FALLBACK_ENTITY_MDD_LIMIT = 30_000_000;
+
+// Group Expected Risk Limit (GERL) in MYR (MYR 17.22 Bil)
+export const DEFAULT_GERL_MYR = 17_220_000_000;
 
 export const DEFAULT_FX_RATES: FxRates = {
   USD: 1,
@@ -37,6 +40,14 @@ export const CURRENCY_META: Record<
   MYR: { code: 'MYR', symbol: 'RM ', label: 'Malaysian Ringgit' },
   CAD: { code: 'CAD', symbol: 'C$', label: 'Canadian Dollar' },
 };
+
+export function gerlMyrToUsd(
+  gerlMyr: number,
+  fxRates: FxRates = DEFAULT_FX_RATES
+): number {
+  const rate = fxRates.MYR > 0 ? fxRates.MYR : DEFAULT_FX_RATES.MYR;
+  return gerlMyr / rate;
+}
 
 export function convertCurrency(
   valueUsd: number,

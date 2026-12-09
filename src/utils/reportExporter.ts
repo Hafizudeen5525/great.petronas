@@ -31,6 +31,10 @@ export interface DashboardReportInput {
   movementRemarkDeltaText: string;
   movementRemarkPctText: string;
   movementRemarkIsPositive: boolean;
+  customMovementRemark?: string | null;
+  gerlLabel?: string;
+  entityLimitsVsGerlLabel?: string;
+  isGerlScope?: boolean;
   entitySummaries: EntitySummary[];
   series: DailySeriesPoint[];
   spotPriceSummaries: SpotPriceSummary[];
@@ -85,6 +89,10 @@ function buildReportSvg(input: DashboardReportInput): string {
     movementRemarkDeltaText,
     movementRemarkPctText,
     movementRemarkIsPositive,
+    customMovementRemark,
+    gerlLabel,
+    entityLimitsVsGerlLabel,
+    isGerlScope,
     entitySummaries,
     series,
     spotPriceSummaries,
@@ -100,7 +108,7 @@ function buildReportSvg(input: DashboardReportInput): string {
     currency === 'USD'
       ? 'USD Base'
       : `${currency} (1 USD = ${fxRates[currency].toFixed(2)})`;
-  const statusTitle = statusFilter === 'ALL' ? 'Combined' : statusFilter;
+  const statusTitle = statusFilter === 'ALL' ? 'Total P&L' : statusFilter;
 
   // --- Card 2: Realized / Unrealized Bar ---
   const rVal = latestActive?.realized ?? 0;
@@ -399,9 +407,12 @@ function buildReportSvg(input: DashboardReportInput): string {
     .join('');
 
   // Narrative remark line
-  const remarkFull = selectedEntity
+  const autoRemark = selectedEntity
     ? `The main driver for ${movementRemarkEntity} is caused by ${movementRemarkCause}, moving the portfolio by ${movementRemarkDeltaText} (${movementRemarkPctText}).`
     : `The main driver is caused by ${movementRemarkCause}, mainly affecting ${movementRemarkEntity} portfolio by ${movementRemarkDeltaText} (${movementRemarkPctText}).`;
+  const remarkFull = customMovementRemark && customMovementRemark.trim().length > 0
+    ? customMovementRemark.trim()
+    : autoRemark;
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" style="font-family: ${FONT_STACK};">
@@ -424,7 +435,7 @@ function buildReportSvg(input: DashboardReportInput): string {
   <rect x="24" y="15" width="32" height="32" rx="8" fill="#00A19C" />
   <path d="M32 37 L38 29 L43 33 L49 23" fill="none" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
   <text x="68" y="30" font-size="16" font-weight="700" fill="#FFFFFF">GREAT — PETRONAS Trading P&amp;L &amp; Risk Summary</text>
-  <text x="68" y="46" font-size="11" fill="#94A3B8">Group Risk Exposure Analysis for Trading · ${esc(scopeLabel)} · ${esc(statusTitle)} View</text>
+  <text x="68" y="46" font-size="11" fill="#94A3B8">Group Risk Exposure Analysis for Trading · ${esc(scopeLabel)} · ${esc(statusTitle)} View${gerlLabel ? ` · GERL ${esc(gerlLabel)}` : ''}</text>
 
   <text x="${W - 24}" y="29" text-anchor="end" font-size="12" font-weight="700" fill="#2EC4B6">EOD ${esc(eodLabel)} · ${esc(fxNote)}</text>
   <text x="${W - 24}" y="46" text-anchor="end" font-size="10.5" fill="#94A3B8">Generated ${esc(new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }))}</text>
@@ -463,10 +474,10 @@ function buildReportSvg(input: DashboardReportInput): string {
     <text x="748" y="186" font-size="10.5" fill="#94A3B8">Peak Value: ${esc(fmt(activeMddMetrics.mddPeakValue, true))}</text>
   </g>
 
-  <!-- Card 4: MDD Utilization Speedometer -->
+  <!-- Card 4: MDD / GERL Utilization Speedometer -->
   <g>
     <rect x="1083" y="76" width="333" height="132" rx="14" fill="#FFFFFF" stroke="#E2E8F0" />
-    <text x="1101" y="100" font-size="11.5" font-weight="600" fill="#475569">MDD Utilization</text>
+    <text x="1101" y="100" font-size="11.5" font-weight="600" fill="#475569">${isGerlScope && !selectedEntity ? 'GERL Utilization' : 'MDD Utilization'}</text>
     <text x="1398" y="100" text-anchor="end" font-size="11" font-weight="700" fill="${healthHex}">${esc(healthLabel)}</text>
 
     <!-- Speedometer Arc (0-75-100-120%) -->
@@ -489,11 +500,16 @@ function buildReportSvg(input: DashboardReportInput): string {
     <rect x="24" y="222" width="${W - 48}" height="48" rx="12" fill="#FFFFFF" stroke="#E2E8F0" />
     <rect x="24" y="222" width="5" height="48" rx="2" fill="#00A19C" />
     <text x="44" y="241" font-size="10" font-weight="700" fill="#64748B">MOVEMENT REMARKS</text>
-    <text x="44" y="259" font-size="12.5" font-weight="600" fill="${movementRemarkIsPositive ? '#0F172A' : '#991B1B'}">${esc(truncateText(remarkFull, 155))}</text>
+    <text x="44" y="259" font-size="12.5" font-weight="600" fill="${customMovementRemark ? '#0F172A' : movementRemarkIsPositive ? '#0F172A' : '#991B1B'}">${esc(truncateText(remarkFull, 155))}</text>
   </g>
 
   <!-- Row 3: Entities Header & Strip -->
   <text x="24" y="292" font-size="11.5" font-weight="700" fill="#334155">ENTITIES</text>
+  ${
+    entityLimitsVsGerlLabel
+      ? `<text x="${W - 24}" y="292" text-anchor="end" font-size="10.5" font-weight="600" fill="#475569">${esc(entityLimitsVsGerlLabel)}</text>`
+      : ''
+  }
   ${entitiesSvg}
 
   <!-- Row 4: Historical P&L & Drawdown -->

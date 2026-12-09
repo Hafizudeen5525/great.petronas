@@ -25,6 +25,7 @@ import {
 import { downloadExcelTemplate, parseEodDate } from '../utils/excelParser';
 import {
   formatCurrency,
+  gerlMyrToUsd,
   getDefaultEntityLimit,
 } from '../utils/pnlCalculations';
 import { InfoTip } from './InfoTip';
@@ -45,6 +46,7 @@ interface DataInputViewProps {
   entityLimits: Record<string, number>;
   groupLimitMode: GroupLimitMode;
   customGroupLimit: number;
+  gerlMyr: number;
   groupEffectiveLimit: number;
   currency: CurrencyCode;
   fxRates: FxRates;
@@ -53,6 +55,7 @@ interface DataInputViewProps {
   onUpdateEntityLimit: (entity: string, limit: number) => void;
   onGroupLimitModeChange: (mode: GroupLimitMode) => void;
   onCustomGroupLimitChange: (limit: number) => void;
+  onGerlMyrChange: (limitMyr: number) => void;
   onResetLimits: () => void;
   onFileSelected: (file: File) => void;
   onTargetTabChange: (newTab: string) => void;
@@ -81,6 +84,7 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
   entityLimits,
   groupLimitMode,
   customGroupLimit,
+  gerlMyr,
   groupEffectiveLimit,
   currency,
   fxRates,
@@ -89,6 +93,7 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
   onUpdateEntityLimit,
   onGroupLimitModeChange,
   onCustomGroupLimitChange,
+  onGerlMyrChange,
   onResetLimits,
   onFileSelected,
   onTargetTabChange,
@@ -666,19 +671,32 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
         </div>
       </section>
 
-      {/* Row 3: Entity & Group MDD Risk Limits */}
+      {/* Row 3: Entity & Group MDD Risk Limits + GERL */}
       <section className="bg-white border border-slate-200 rounded-2xl shadow-sm p-6">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pb-4 border-b border-slate-100">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-xl bg-[#E6F6F5] text-[#00A19C] flex items-center justify-center shrink-0">
               <ShieldAlert className="w-4 h-4" />
             </div>
-            <h2 className="text-base font-bold text-slate-800">MDD Limits (Base USD)</h2>
-            <InfoTip text="Set Maximum Drawdown limits per Trading Entity and Group ceiling in base USD. Utilization updates live." />
+            <h2 className="text-base font-bold text-slate-800">
+              MDD Limits &amp; GERL
+            </h2>
+            <InfoTip text="Set each Entity Expected Risk Limit (base USD) and the Group Expected Risk Limit (GERL in MYR). GERL acts as the ceiling for Group MDD and total entity limits." />
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
             <div className="inline-flex items-center p-1 bg-slate-100 rounded-xl border border-slate-200/70">
+              <button
+                type="button"
+                onClick={() => onGroupLimitModeChange('gerl')}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                  groupLimitMode === 'gerl'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                GERL
+              </button>
               <button
                 type="button"
                 onClick={() => onGroupLimitModeChange('sum')}
@@ -688,7 +706,7 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
                     : 'text-slate-500 hover:text-slate-800'
                 }`}
               >
-                Group = Sum
+                Sum of Entities
               </button>
               <button
                 type="button"
@@ -699,7 +717,7 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
                     : 'text-slate-500 hover:text-slate-800'
                 }`}
               >
-                Custom Group
+                Custom
               </button>
             </div>
 
@@ -735,6 +753,81 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
             </button>
           </div>
         </div>
+
+        {/* GERL Ceiling vs Sum of Entity Limits */}
+        {(() => {
+          const gerlUsd = gerlMyrToUsd(gerlMyr, fxRates);
+          const sumEntityLimits = entitySummaries.reduce(
+            (acc, item) => acc + item.mddLimit,
+            0
+          );
+          const allocPct = gerlUsd > 0 ? (sumEntityLimits / gerlUsd) * 100 : 0;
+          const allocBarClass =
+            allocPct >= 100
+              ? 'bg-red-500'
+              : allocPct >= 75
+                ? 'bg-amber-500'
+                : 'bg-[#00A19C]';
+
+          return (
+            <div className="mt-4 p-4 bg-[#E6F6F5]/55 border border-[#00A19C]/25 rounded-xl grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
+              <div className="lg:col-span-5">
+                <label
+                  htmlFor="gerl-myr-input"
+                  className="flex items-center justify-between text-xs font-bold text-[#004E4B]"
+                >
+                  <span>GERL (MYR)</span>
+                  <span className="text-[11px] font-medium text-slate-600 tabular-nums">
+                    RM {(gerlMyr / 1_000_000_000).toFixed(2)}B ({formatCurrency(gerlUsd, true, 'USD', fxRates)})
+                  </span>
+                </label>
+                <input
+                  id="gerl-myr-input"
+                  type="number"
+                  min={0}
+                  step={10000000}
+                  value={gerlMyr}
+                  onChange={(e) =>
+                    onGerlMyrChange(Math.max(0, Number(e.target.value) || 0))
+                  }
+                  className="mt-1.5 w-full px-3 py-1.5 text-xs font-semibold text-right tabular-nums bg-white border border-[#00A19C]/40 rounded-lg focus:outline-none focus:border-[#00A19C]"
+                />
+              </div>
+
+              <div className="lg:col-span-7">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums mb-1.5">
+                  <span className="font-semibold text-slate-700">
+                    Entity MDD Limits vs GERL
+                  </span>
+                  <span className="text-slate-600">
+                    <strong className="text-slate-900">
+                      {formatCurrency(sumEntityLimits, true, currency, fxRates)}
+                    </strong>{' '}
+                    / {formatCurrency(gerlUsd, true, currency, fxRates)} (
+                    <strong
+                      className={
+                        allocPct >= 100
+                          ? 'text-red-600'
+                          : allocPct >= 75
+                            ? 'text-amber-600'
+                            : 'text-[#007A76]'
+                      }
+                    >
+                      {allocPct.toFixed(1)}%
+                    </strong>
+                    )
+                  </span>
+                </div>
+                <div className="h-2.5 w-full bg-white border border-slate-200 rounded-full overflow-hidden">
+                  <div
+                    className={`h-full transition-all duration-300 ${allocBarClass}`}
+                    style={{ width: `${Math.min(100, Math.max(0, allocPct))}%` }}
+                  />
+                </div>
+              </div>
+            </div>
+          );
+        })()}
 
         <div className="mt-4 overflow-x-auto">
           <table className="w-full text-left border-collapse">
@@ -779,20 +872,25 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
                       {item.maxDrawdownPct.toFixed(2)}%)
                     </td>
                     <td className="py-3 px-4 text-right whitespace-nowrap">
-                      <input
-                        type="number"
-                        min={0}
-                        step={1000000}
-                        aria-label={`MDD Limit for ${item.entity}`}
-                        value={currentLimit}
-                        onChange={(e) =>
-                          onUpdateEntityLimit(
-                            item.entity,
-                            Math.max(0, Number(e.target.value) || 0)
-                          )
-                        }
-                        className="w-36 px-3 py-1.5 text-xs font-semibold text-right bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:bg-white focus:border-[#00A19C] tabular-nums"
-                      />
+                      <div className="inline-flex items-center gap-2">
+                        <span className="text-[11px] text-slate-400 tabular-nums">
+                          ${(currentLimit / 1_000_000).toFixed(2)}M
+                        </span>
+                        <input
+                          type="number"
+                          min={0}
+                          step={10000}
+                          aria-label={`MDD Limit for ${item.entity}`}
+                          value={currentLimit}
+                          onChange={(e) =>
+                            onUpdateEntityLimit(
+                              item.entity,
+                              Math.max(0, Number(e.target.value) || 0)
+                            )
+                          }
+                          className="w-36 px-3 py-1.5 text-xs font-semibold text-right bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:bg-white focus:border-[#00A19C] tabular-nums"
+                        />
+                      </div>
                     </td>
                     <td className="py-3 px-4 text-right tabular-nums font-bold text-slate-900 whitespace-nowrap">
                       {item.mddUtilizationPct.toFixed(1)}%

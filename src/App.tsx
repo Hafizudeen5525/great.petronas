@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { MotionConfig, motion, AnimatePresence } from 'motion/react';
 import {
   LayoutDashboard,
@@ -8,6 +8,7 @@ import {
   Upload,
   RotateCcw,
   ChevronRight,
+  ChevronDown,
   Layers,
   ShieldAlert,
   Menu,
@@ -16,6 +17,10 @@ import {
   Ship,
   MessageSquareText,
   FileDown,
+  FileText,
+  Globe,
+  Pencil,
+  Check,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import {
@@ -37,6 +42,7 @@ import {
 import {
   DEFAULT_ENTITY_MDD_LIMITS,
   DEFAULT_FX_RATES,
+  DEFAULT_GERL_MYR,
   computeDailySeries,
   computeEntitySummaries,
   computeMddUtilization,
@@ -45,6 +51,7 @@ import {
   formatCurrency,
   formatSignedCurrency,
   formatSignedPercent,
+  gerlMyrToUsd,
   getDefaultEntityLimit,
 } from './utils/pnlCalculations';
 import {
@@ -56,6 +63,7 @@ import {
 } from './utils/excelParser';
 import { parsePllMasterSheet } from './utils/pllParser';
 import { downloadDashboardReportPdf } from './utils/reportExporter';
+import { downloadInteractiveHtmlReport } from './utils/htmlReportExporter';
 import { GreatLogo } from './components/GreatLogo';
 import { InfoTip } from './components/InfoTip';
 import { HistoricalPnlCharts } from './components/HistoricalPnlCharts';
@@ -67,9 +75,11 @@ import { MddSpeedometer } from './components/MddSpeedometer';
 
 type ActiveTab = 'dashboard' | 'pll-deep-dive' | 'data-input';
 
-const STORAGE_LIMITS_KEY = 'great_entity_mdd_limits_v2';
-const STORAGE_GROUP_MODE_KEY = 'great_group_limit_mode_v1';
-const STORAGE_GROUP_CUSTOM_KEY = 'great_custom_group_limit_v1';
+const STORAGE_LIMITS_KEY = 'great_entity_mdd_limits_v3';
+const STORAGE_GROUP_MODE_KEY = 'great_group_limit_mode_v2';
+const STORAGE_GROUP_CUSTOM_KEY = 'great_custom_group_limit_v2';
+const STORAGE_GERL_MYR_KEY = 'great_gerl_myr_v1';
+const STORAGE_CUSTOM_REMARKS_KEY = 'great_custom_remarks_v1';
 const STORAGE_CURRENCY_KEY = 'great_currency_v1';
 const STORAGE_FX_RATES_KEY = 'great_fx_rates_v1';
 
@@ -109,9 +119,7 @@ export default function App() {
 
   const [entityLimits, setEntityLimits] = useState<Record<string, number>>(() => {
     try {
-      const saved =
-        localStorage.getItem(STORAGE_LIMITS_KEY) ??
-        localStorage.getItem('great_entity_mdd_limits_v1');
+      const saved = localStorage.getItem(STORAGE_LIMITS_KEY);
       if (saved) {
         const parsed = JSON.parse(saved) as Record<string, number>;
         const { ORIM: _removed, ...rest } = parsed;
@@ -157,15 +165,17 @@ export default function App() {
   });
 
   const [isExportingReport, setIsExportingReport] = useState(false);
+  const [isDownloadMenuOpen, setIsDownloadMenuOpen] = useState(false);
+  const downloadMenuRef = useRef<HTMLDivElement>(null);
 
   const [groupLimitMode, setGroupLimitMode] = useState<GroupLimitMode>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_GROUP_MODE_KEY);
-      if (saved === 'custom' || saved === 'sum') return saved;
+      if (saved === 'gerl' || saved === 'custom' || saved === 'sum') return saved;
     } catch {
       // ignore
     }
-    return 'sum';
+    return 'gerl';
   });
 
   const [customGroupLimit, setCustomGroupLimit] = useState<number>(() => {
@@ -178,8 +188,36 @@ export default function App() {
     } catch {
       // ignore
     }
-    return 195_000_000;
+    return 2_713_520_000;
   });
+
+  const [gerlMyr, setGerlMyr] = useState<number>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_GERL_MYR_KEY);
+      if (saved) {
+        const num = Number(saved);
+        if (!Number.isNaN(num) && num > 0) return num;
+      }
+    } catch {
+      // ignore
+    }
+    return DEFAULT_GERL_MYR;
+  });
+
+  const [customRemarks, setCustomRemarks] = useState<Record<string, string>>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_CUSTOM_REMARKS_KEY);
+      if (saved) {
+        return JSON.parse(saved) as Record<string, string>;
+      }
+    } catch {
+      // ignore
+    }
+    return {};
+  });
+
+  const [isEditingRemark, setIsEditingRemark] = useState(false);
+  const [remarkDraft, setRemarkDraft] = useState('');
 
   const [isEditingLimitsInline, setIsEditingLimitsInline] = useState(false);
 
@@ -204,10 +242,37 @@ export default function App() {
     try {
       localStorage.setItem(STORAGE_GROUP_MODE_KEY, groupLimitMode);
       localStorage.setItem(STORAGE_GROUP_CUSTOM_KEY, String(customGroupLimit));
+      localStorage.setItem(STORAGE_GERL_MYR_KEY, String(gerlMyr));
     } catch {
       // ignore
     }
-  }, [groupLimitMode, customGroupLimit]);
+  }, [groupLimitMode, customGroupLimit, gerlMyr]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_CUSTOM_REMARKS_KEY, JSON.stringify(customRemarks));
+    } catch {
+      // ignore
+    }
+  }, [customRemarks]);
+
+  useEffect(() => {
+    setIsEditingRemark(false);
+  }, [selectedEntity]);
+
+  useEffect(() => {
+    if (!isDownloadMenuOpen) return;
+    const handleClickOutside = (event: MouseEvent) => {
+      if (
+        downloadMenuRef.current &&
+        !downloadMenuRef.current.contains(event.target as Node)
+      ) {
+        setIsDownloadMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [isDownloadMenuOpen]);
 
   const entitySummaries = useMemo(
     () => computeEntitySummaries(records, statusFilter, entityLimits),
@@ -223,8 +288,22 @@ export default function App() {
     return entitySummaries.reduce((acc, item) => acc + item.mddLimit, 0);
   }, [entitySummaries]);
 
+  const gerlUsd = useMemo(
+    () => gerlMyrToUsd(gerlMyr, fxRates),
+    [gerlMyr, fxRates]
+  );
+
+  const entityLimitsVsGerlPct = useMemo(
+    () => (gerlUsd > 0 ? (sumOfEntityLimits / gerlUsd) * 100 : 0),
+    [sumOfEntityLimits, gerlUsd]
+  );
+
   const groupEffectiveLimit =
-    groupLimitMode === 'sum' ? sumOfEntityLimits : customGroupLimit;
+    groupLimitMode === 'gerl'
+      ? gerlUsd
+      : groupLimitMode === 'sum'
+        ? sumOfEntityLimits
+        : customGroupLimit;
 
   const activeSeries = useMemo(
     () => computeDailySeries(records, selectedEntity, statusFilter),
@@ -320,12 +399,51 @@ export default function App() {
 
   const handleResetLimits = () => {
     setEntityLimits({ ...DEFAULT_ENTITY_MDD_LIMITS });
-    setGroupLimitMode('sum');
-    setCustomGroupLimit(195_000_000);
+    setGroupLimitMode('gerl');
+    setGerlMyr(DEFAULT_GERL_MYR);
+    setCustomGroupLimit(2_713_520_000);
+  };
+
+  const remarkScopeKey = selectedEntity ?? 'GROUP';
+  const activeCustomRemark = customRemarks[remarkScopeKey] ?? null;
+
+  const autoRemarkPlainText = displayMover
+    ? selectedEntity
+      ? `The main driver for ${displayMover.entity} is caused by ${formatRemarkCause(displayMover.latestRemarks)}, moving the portfolio by ${formatSignedMil(displayMover.dailyChange)} (${formatSignedPercent(displayMover.dailyChangePct)}).`
+      : `The main driver is caused by ${formatRemarkCause(displayMover.latestRemarks)}, mainly affecting ${displayMover.entity} portfolio by ${formatSignedMil(displayMover.dailyChange)} (${formatSignedPercent(displayMover.dailyChangePct)}).`
+    : '';
+
+  const handleStartEditRemark = () => {
+    setRemarkDraft(activeCustomRemark ?? autoRemarkPlainText);
+    setIsEditingRemark(true);
+  };
+
+  const handleSaveRemark = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = remarkDraft.trim();
+    setCustomRemarks((prev) => {
+      if (!cleaned || cleaned === autoRemarkPlainText) {
+        const next = { ...prev };
+        delete next[remarkScopeKey];
+        return next;
+      }
+      return { ...prev, [remarkScopeKey]: cleaned };
+    });
+    setIsEditingRemark(false);
+  };
+
+  const handleResetRemarkToAuto = () => {
+    setCustomRemarks((prev) => {
+      const next = { ...prev };
+      delete next[remarkScopeKey];
+      return next;
+    });
+    setIsEditingRemark(false);
   };
 
   const handleDownloadReport = async () => {
     if (isExportingReport) return;
+    setIsDownloadMenuOpen(false);
     setIsExportingReport(true);
     try {
       const mover = displayMover;
@@ -344,6 +462,10 @@ export default function App() {
         movementRemarkDeltaText: mover ? formatSignedMil(mover.dailyChange) : '0.00',
         movementRemarkPctText: mover ? formatSignedPercent(mover.dailyChangePct) : '0.00%',
         movementRemarkIsPositive: (mover?.dailyChange ?? 0) >= 0,
+        customMovementRemark: activeCustomRemark,
+        gerlLabel: `RM ${(gerlMyr / 1_000_000_000).toFixed(2)}B`,
+        entityLimitsVsGerlLabel: `Entity Limits: ${formatCurrency(sumOfEntityLimits, true, currency, fxRates)} / GERL ${formatCurrency(gerlUsd, true, currency, fxRates)} (${entityLimitsVsGerlPct.toFixed(1)}%)`,
+        isGerlScope: groupLimitMode === 'gerl',
         entitySummaries,
         series: activeSeries,
         spotPriceSummaries,
@@ -351,6 +473,25 @@ export default function App() {
     } finally {
       setIsExportingReport(false);
     }
+  };
+
+  const handleDownloadInteractiveHtml = () => {
+    setIsDownloadMenuOpen(false);
+    downloadInteractiveHtmlReport({
+      records,
+      priceColumns,
+      priceRows,
+      entityLimits,
+      groupLimitMode,
+      customGroupLimit,
+      gerlMyr,
+      customRemarks,
+      fxRates,
+      currency,
+      statusFilter,
+      selectedEntity,
+      latestDateKey: latestActive?.dateKey,
+    });
   };
 
   const handleFileSelected = async (file: File) => {
@@ -787,15 +928,65 @@ export default function App() {
               )}
 
               {activeTab === 'dashboard' && (
-                <button
-                  type="button"
-                  onClick={handleDownloadReport}
-                  disabled={isExportingReport}
-                  className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <FileDown className="w-3.5 h-3.5 text-[#00A19C]" />
-                  {isExportingReport ? 'Exporting...' : 'Download Report'}
-                </button>
+                <div className="relative hidden sm:block" ref={downloadMenuRef}>
+                  <button
+                    type="button"
+                    onClick={() => setIsDownloadMenuOpen((prev) => !prev)}
+                    disabled={isExportingReport}
+                    aria-expanded={isDownloadMenuOpen}
+                    aria-haspopup="menu"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <FileDown className="w-3.5 h-3.5 text-[#00A19C]" />
+                    {isExportingReport ? 'Exporting...' : 'Download Report'}
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 text-slate-400 transition-transform ${
+                        isDownloadMenuOpen ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+
+                  {isDownloadMenuOpen && (
+                    <div
+                      role="menu"
+                      className="absolute right-0 mt-1.5 w-60 bg-white border border-slate-200 rounded-xl shadow-lg py-1.5 z-30"
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={handleDownloadReport}
+                        className="w-full px-3.5 py-2 text-left flex items-start gap-2.5 hover:bg-slate-50 transition-colors cursor-pointer"
+                      >
+                        <FileText className="w-4 h-4 text-[#00A19C] mt-0.5 shrink-0" />
+                        <div>
+                          <div className="text-xs font-semibold text-slate-800">
+                            Single-Page PDF
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            Executive laptop summary
+                          </div>
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={handleDownloadInteractiveHtml}
+                        className="w-full px-3.5 py-2 text-left flex items-start gap-2.5 hover:bg-slate-50 transition-colors cursor-pointer"
+                      >
+                        <Globe className="w-4 h-4 text-[#00A19C] mt-0.5 shrink-0" />
+                        <div>
+                          <div className="text-xs font-semibold text-slate-800">
+                            Interactive HTML (Offline)
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            Works offline with full filters &amp; hover
+                          </div>
+                        </div>
+                      </button>
+                    </div>
+                  )}
+                </div>
               )}
 
               {activeTab === 'dashboard' && (
@@ -861,6 +1052,7 @@ export default function App() {
                     entityLimits={entityLimits}
                     groupLimitMode={groupLimitMode}
                     customGroupLimit={customGroupLimit}
+                    gerlMyr={gerlMyr}
                     groupEffectiveLimit={groupEffectiveLimit}
                     currency={currency}
                     fxRates={fxRates}
@@ -869,6 +1061,7 @@ export default function App() {
                     onUpdateEntityLimit={handleUpdateEntityLimit}
                     onGroupLimitModeChange={setGroupLimitMode}
                     onCustomGroupLimitChange={setCustomGroupLimit}
+                    onGerlMyrChange={setGerlMyr}
                     onResetLimits={handleResetLimits}
                     onFileSelected={handleFileSelected}
                     onTargetTabChange={handleTargetTabChange}
@@ -922,21 +1115,33 @@ export default function App() {
                           <div className="flex items-center gap-2">
                             <ShieldAlert className="w-4 h-4 text-[#00A19C]" />
                             <h2 className="text-sm font-bold text-slate-800">
-                              MDD Limits
+                              MDD Limits &amp; GERL
                             </h2>
-                            <InfoTip text="Set each entity limit or switch Group ceiling between sum of entities and a custom limit." />
+                            <InfoTip text="Set each Entity Expected Risk Limit (base USD) and GERL (Group Expected Risk Limit in MYR)." />
                           </div>
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <div className="inline-flex items-center p-0.5 bg-slate-100 rounded-lg border border-slate-200/80">
+                              {(['gerl', 'sum', 'custom'] as GroupLimitMode[]).map((m) => (
+                                <button
+                                  key={m}
+                                  type="button"
+                                  onClick={() => setGroupLimitMode(m)}
+                                  className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-all cursor-pointer ${
+                                    groupLimitMode === m
+                                      ? 'bg-white text-slate-900 shadow-xs'
+                                      : 'text-slate-500 hover:text-slate-800'
+                                  }`}
+                                >
+                                  {m === 'gerl' ? 'GERL' : m === 'sum' ? 'Sum' : 'Custom'}
+                                </button>
+                              ))}
+                            </div>
                             <button
                               type="button"
-                              onClick={() =>
-                                setGroupLimitMode(
-                                  groupLimitMode === 'sum' ? 'custom' : 'sum'
-                                )
-                              }
-                              className="px-3 py-1.5 text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg transition-colors cursor-pointer"
+                              onClick={handleResetLimits}
+                              className="px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"
                             >
-                              Group: {groupLimitMode === 'sum' ? 'Sum' : 'Custom'}
+                              Reset
                             </button>
                             <button
                               type="button"
@@ -964,14 +1169,14 @@ export default function App() {
                                 >
                                   <span>{item.entity}</span>
                                   <span className="text-[11px] font-medium text-slate-500 tabular-nums">
-                                    {item.mddUtilizationPct.toFixed(0)}%
+                                    ${(val / 1_000_000).toFixed(2)}M
                                   </span>
                                 </label>
                                 <input
                                   id={`inline-limit-${item.entity}`}
                                   type="number"
                                   min={0}
-                                  step={1000000}
+                                  step={10000}
                                   value={val}
                                   onChange={(e) =>
                                     handleUpdateEntityLimit(
@@ -990,12 +1195,30 @@ export default function App() {
                               htmlFor="inline-limit-group"
                               className="flex items-center justify-between text-xs font-bold text-[#004E4B] mb-1.5"
                             >
-                              <span>GROUP</span>
-                              <span className="text-[11px] font-medium">
-                                {groupLimitMode === 'sum' ? 'Sum' : 'Custom'}
+                              <span>{groupLimitMode === 'gerl' ? 'GERL (MYR)' : 'GROUP'}</span>
+                              <span className="text-[11px] font-medium tabular-nums">
+                                {groupLimitMode === 'gerl'
+                                  ? `RM ${(gerlMyr / 1_000_000_000).toFixed(2)}B`
+                                  : groupLimitMode === 'sum'
+                                    ? 'Sum'
+                                    : 'Custom'}
                               </span>
                             </label>
-                            {groupLimitMode === 'custom' ? (
+                            {groupLimitMode === 'gerl' ? (
+                              <input
+                                id="inline-limit-group"
+                                type="number"
+                                min={0}
+                                step={10000000}
+                                value={gerlMyr}
+                                onChange={(e) =>
+                                  setGerlMyr(
+                                    Math.max(0, Number(e.target.value) || 0)
+                                  )
+                                }
+                                className="w-full px-2.5 py-1.5 text-xs font-semibold text-right tabular-nums bg-white border border-[#00A19C]/50 rounded-lg focus:outline-none focus:border-[#00A19C]"
+                              />
+                            ) : groupLimitMode === 'custom' ? (
                               <input
                                 id="inline-limit-group"
                                 type="number"
@@ -1217,16 +1440,27 @@ export default function App() {
                           <div className="flex items-center justify-between text-xs">
                             <div className="flex items-center gap-1.5">
                               <span className="font-semibold text-slate-700">
-                                MDD Utilization
+                                {!selectedEntity && groupLimitMode === 'gerl'
+                                  ? 'GERL Utilization'
+                                  : 'MDD Utilization'}
                               </span>
                               <InfoTip
                                 align="right"
-                                text={`Observed Max Drawdown divided by the configured MDD limit (${formatCurrency(
-                                  activeMddMetrics.mddLimit,
-                                  false,
-                                  currency,
-                                  fxRates
-                                )}). Warning at 75%, breach at 100%.`}
+                                text={
+                                  !selectedEntity && groupLimitMode === 'gerl'
+                                    ? `Observed Group Max Drawdown divided by GERL (MYR ${(gerlMyr / 1_000_000_000).toFixed(2)} Bil = ${formatCurrency(
+                                        gerlUsd,
+                                        true,
+                                        currency,
+                                        fxRates
+                                      )}). Warning at 75%, breach at 100%.`
+                                    : `Observed Max Drawdown divided by the configured MDD limit (${formatCurrency(
+                                        activeMddMetrics.mddLimit,
+                                        false,
+                                        currency,
+                                        fxRates
+                                      )}). Warning at 75%, breach at 100%.`
+                                }
                               />
                             </div>
                             <span className={`font-semibold ${healthColorText}`}>{healthLabel}</span>
@@ -1294,63 +1528,129 @@ export default function App() {
                           </div>
 
                           <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                              <span>Movement Remarks</span>
-                              <InfoTip text="Automatically summarizes the main driver of today's P&L movement from the largest moving entity's EOD remark." />
-                            </div>
-                            <p className="mt-1 text-sm text-slate-700 leading-relaxed">
-                              {selectedEntity ? (
-                                <>
-                                  The main driver for{' '}
-                                  <span className="font-bold text-slate-900">
-                                    {displayMover.entity}
-                                  </span>{' '}
-                                  is caused by{' '}
-                                  <span className="font-semibold text-slate-900">
-                                    {formatRemarkCause(displayMover.latestRemarks)}
-                                  </span>
-                                  , moving the portfolio by{' '}
-                                  <span
-                                    className={`font-bold tabular-nums ${
-                                      displayMover.dailyChange >= 0
-                                        ? 'text-[#007A76]'
-                                        : 'text-red-600'
-                                    }`}
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                                <span>Movement Remarks</span>
+                                <InfoTip text="Summarizes the main driver of today's P&L movement. Click Edit to customize remarks for the current view." />
+                              </div>
+
+                              {!isEditingRemark && (
+                                <div className="flex items-center gap-2 shrink-0">
+                                  {activeCustomRemark && (
+                                    <button
+                                      type="button"
+                                      onClick={handleResetRemarkToAuto}
+                                      className="text-[11px] font-semibold text-slate-500 hover:text-red-600 transition-colors cursor-pointer"
+                                    >
+                                      Reset Auto
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={handleStartEditRemark}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#007A76] bg-[#E6F6F5] hover:bg-[#d2efed] rounded-lg transition-colors cursor-pointer"
                                   >
-                                    {formatSignedMil(displayMover.dailyChange)}
-                                  </span>{' '}
-                                  <span className="text-xs text-slate-500 tabular-nums">
-                                    ({formatSignedPercent(displayMover.dailyChangePct)})
-                                  </span>
-                                  .
-                                </>
-                              ) : (
-                                <>
-                                  The main driver is caused by{' '}
-                                  <span className="font-semibold text-slate-900">
-                                    {formatRemarkCause(displayMover.latestRemarks)}
-                                  </span>
-                                  , mainly affecting{' '}
-                                  <span className="font-bold text-slate-900">
-                                    {displayMover.entity}
-                                  </span>{' '}
-                                  portfolio by{' '}
-                                  <span
-                                    className={`font-bold tabular-nums ${
-                                      displayMover.dailyChange >= 0
-                                        ? 'text-[#007A76]'
-                                        : 'text-red-600'
-                                    }`}
-                                  >
-                                    {formatSignedMil(displayMover.dailyChange)}
-                                  </span>{' '}
-                                  <span className="text-xs text-slate-500 tabular-nums">
-                                    ({formatSignedPercent(displayMover.dailyChangePct)})
-                                  </span>
-                                  .
-                                </>
+                                    <Pencil className="w-3 h-3" />
+                                    Edit
+                                  </button>
+                                </div>
                               )}
-                            </p>
+                            </div>
+
+                            {isEditingRemark ? (
+                              <form onSubmit={handleSaveRemark} className="mt-2 space-y-2">
+                                <textarea
+                                  rows={2}
+                                  value={remarkDraft}
+                                  onChange={(e) => setRemarkDraft(e.target.value)}
+                                  placeholder="Enter movement remarks..."
+                                  className="w-full px-3 py-2 text-sm text-slate-800 bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:bg-white focus:border-[#00A19C] focus:ring-2 focus:ring-[#00A19C]/20"
+                                />
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <button
+                                    type="submit"
+                                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-[#00A19C] hover:bg-[#007A76] rounded-lg transition-colors cursor-pointer"
+                                  >
+                                    <Check className="w-3.5 h-3.5" />
+                                    Save
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setIsEditingRemark(false)}
+                                    className="px-3 py-1.5 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"
+                                  >
+                                    Cancel
+                                  </button>
+                                  {activeCustomRemark && (
+                                    <button
+                                      type="button"
+                                      onClick={handleResetRemarkToAuto}
+                                      className="px-3 py-1.5 text-xs font-semibold text-red-600 bg-red-50 hover:bg-red-100 rounded-lg transition-colors cursor-pointer"
+                                    >
+                                      Reset Auto
+                                    </button>
+                                  )}
+                                </div>
+                              </form>
+                            ) : activeCustomRemark ? (
+                              <p className="mt-1 text-sm text-slate-700 leading-relaxed">
+                                {activeCustomRemark}
+                              </p>
+                            ) : (
+                              <p className="mt-1 text-sm text-slate-700 leading-relaxed">
+                                {selectedEntity ? (
+                                  <>
+                                    The main driver for{' '}
+                                    <span className="font-bold text-slate-900">
+                                      {displayMover.entity}
+                                    </span>{' '}
+                                    is caused by{' '}
+                                    <span className="font-semibold text-slate-900">
+                                      {formatRemarkCause(displayMover.latestRemarks)}
+                                    </span>
+                                    , moving the portfolio by{' '}
+                                    <span
+                                      className={`font-bold tabular-nums ${
+                                        displayMover.dailyChange >= 0
+                                          ? 'text-[#007A76]'
+                                          : 'text-red-600'
+                                      }`}
+                                    >
+                                      {formatSignedMil(displayMover.dailyChange)}
+                                    </span>{' '}
+                                    <span className="text-xs text-slate-500 tabular-nums">
+                                      ({formatSignedPercent(displayMover.dailyChangePct)})
+                                    </span>
+                                    .
+                                  </>
+                                ) : (
+                                  <>
+                                    The main driver is caused by{' '}
+                                    <span className="font-semibold text-slate-900">
+                                      {formatRemarkCause(displayMover.latestRemarks)}
+                                    </span>
+                                    , mainly affecting{' '}
+                                    <span className="font-bold text-slate-900">
+                                      {displayMover.entity}
+                                    </span>{' '}
+                                    portfolio by{' '}
+                                    <span
+                                      className={`font-bold tabular-nums ${
+                                        displayMover.dailyChange >= 0
+                                          ? 'text-[#007A76]'
+                                          : 'text-red-600'
+                                      }`}
+                                    >
+                                      {formatSignedMil(displayMover.dailyChange)}
+                                    </span>{' '}
+                                    <span className="text-xs text-slate-500 tabular-nums">
+                                      ({formatSignedPercent(displayMover.dailyChangePct)})
+                                    </span>
+                                    .
+                                  </>
+                                )}
+                              </p>
+                            )}
                           </div>
                         </motion.div>
                       </AnimatePresence>
@@ -1360,9 +1660,33 @@ export default function App() {
                   {/* 2. Trading Entity P&L + Individual MDD Limit Utilization Grid */}
                   <section aria-label="Entities">
                     <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2.5">
                         <h2 className="text-sm font-bold text-slate-800">Entities</h2>
                         <InfoTip text="Click any entity card to isolate its P&L, drawdown, and ledger." />
+                        <span className="text-slate-300" aria-hidden="true">
+                          ·
+                        </span>
+                        <div className="flex items-center gap-1.5 text-xs text-slate-600 tabular-nums">
+                          <span>
+                            Entity Limits:{' '}
+                            <strong className="text-slate-900">
+                              {formatCurrency(sumOfEntityLimits, true, currency, fxRates)}
+                            </strong>{' '}
+                            / GERL{' '}
+                            <strong className="text-[#007A76]">
+                              {formatCurrency(gerlUsd, true, currency, fxRates)}
+                            </strong>{' '}
+                            ({entityLimitsVsGerlPct.toFixed(1)}%)
+                          </span>
+                          <InfoTip
+                            text={`Sum of FY2027 Entity Expected Risk Limits (${formatCurrency(
+                              sumOfEntityLimits,
+                              true,
+                              'USD',
+                              fxRates
+                            )}) vs GERL (MYR ${(gerlMyr / 1_000_000_000).toFixed(2)} Bil).`}
+                          />
+                        </div>
                       </div>
 
                       <div className="flex items-center gap-2">
