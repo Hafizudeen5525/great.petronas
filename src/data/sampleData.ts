@@ -38,10 +38,15 @@ const SAMPLE_SEEDS: DailySeed[] = [
         unrealized: 219_850_000.0,
         remarks: 'Base oil feedstock hedge mark-to-market revaluation.',
       },
-      ORIM: {
-        realized: 569_800_000.0,
-        unrealized: 971_250_000.0,
-        remarks: 'Refined products crack spread positioning in Singapore.',
+      PECL: {
+        realized: 311_400_000.0,
+        unrealized: 421_800_000.0,
+        remarks: 'Olefins and polymer export contract pricing margin.',
+      },
+      PRefChem: {
+        realized: 262_300_000.0,
+        unrealized: 541_200_000.0,
+        remarks: 'Pengerang refining middle distillate crack spread.',
       },
     },
   },
@@ -69,10 +74,15 @@ const SAMPLE_SEEDS: DailySeed[] = [
         unrealized: 223_410_000.0,
         remarks: 'EMEA lubricant blending margin expansion.',
       },
-      ORIM: {
-        realized: 574_120_000.0,
-        unrealized: 981_600_000.0,
-        remarks: 'Gasoil timespread widening captured in forward swaps.',
+      PECL: {
+        realized: 314_250_000.0,
+        unrealized: 427_600_000.0,
+        remarks: 'MEG and polyethylene forward curve uplift in Southeast Asia.',
+      },
+      PRefChem: {
+        realized: 265_800_000.0,
+        unrealized: 549_400_000.0,
+        remarks: 'Gasoil timespread widening captured in Pengerang product book.',
       },
     },
   },
@@ -100,10 +110,15 @@ const SAMPLE_SEEDS: DailySeed[] = [
         unrealized: 228_900_000.0,
         remarks: 'APAC specialty fluids demand spike.',
       },
-      ORIM: {
-        realized: 579_640_000.0,
-        unrealized: 993_150_000.0,
-        remarks: 'Peak Q4 mogas blending arbitrage valuation.',
+      PECL: {
+        realized: 317_900_000.0,
+        unrealized: 435_800_000.0,
+        remarks: 'Peak Q4 petrochemical feedstock margin optimization.',
+      },
+      PRefChem: {
+        realized: 269_400_000.0,
+        unrealized: 558_900_000.0,
+        remarks: 'Peak Q4 mogas blending and cracker yield valuation.',
       },
     },
   },
@@ -131,10 +146,15 @@ const SAMPLE_SEEDS: DailySeed[] = [
         unrealized: 221_100_000.0,
         remarks: 'EUR/USD FX revaluation impact on European receivables.',
       },
-      ORIM: {
-        realized: 575_200_000.0,
-        unrealized: 974_800_000.0,
-        remarks: 'Naphtha crack softening weighed on unrealized book.',
+      PECL: {
+        realized: 315_100_000.0,
+        unrealized: 423_400_000.0,
+        remarks: 'Naphtha feedstock spread compression trimmed unrealized book.',
+      },
+      PRefChem: {
+        realized: 266_900_000.0,
+        unrealized: 544_100_000.0,
+        remarks: 'Refined product crack softening weighed on unrealized MTM.',
       },
     },
   },
@@ -162,10 +182,15 @@ const SAMPLE_SEEDS: DailySeed[] = [
         unrealized: 217_650_000.0,
         remarks: 'Inventory revaluation following base oil index dip.',
       },
-      ORIM: {
-        realized: 572_900_000.0,
-        unrealized: 962_400_000.0,
-        remarks: 'Jet fuel regrade volatility trimmed unrealized MTM.',
+      PECL: {
+        realized: 312_800_000.0,
+        unrealized: 416_200_000.0,
+        remarks: 'Polymer spot demand pullback across regional converters.',
+      },
+      PRefChem: {
+        realized: 264_200_000.0,
+        unrealized: 534_500_000.0,
+        remarks: 'Jet fuel regrade volatility trimmed Pengerang unrealized MTM.',
       },
     },
   },
@@ -193,10 +218,15 @@ const SAMPLE_SEEDS: DailySeed[] = [
         unrealized: 220_300_000.0,
         remarks: 'Marine lubricant bunker contract renewals booked.',
       },
-      ORIM: {
-        realized: 575_800_000.0,
-        unrealized: 969_900_000.0,
-        remarks: 'Fuel oil 380cst crack stabilization.',
+      PECL: {
+        realized: 315_400_000.0,
+        unrealized: 421_100_000.0,
+        remarks: 'Ethylene and urea contract parity stabilization.',
+      },
+      PRefChem: {
+        realized: 266_700_000.0,
+        unrealized: 541_800_000.0,
+        remarks: 'Fuel oil and distillate crack stabilization.',
       },
     },
   },
@@ -224,10 +254,15 @@ const SAMPLE_SEEDS: DailySeed[] = [
         unrealized: 223_150_000.0,
         remarks: 'India & ASEAN automotive OEM restocking.',
       },
-      ORIM: {
-        realized: 577_950_000.0,
-        unrealized: 977_400_000.0,
-        remarks: 'Diesel export arbitrage open to Australia.',
+      PECL: {
+        realized: 317_600_000.0,
+        unrealized: 426_300_000.0,
+        remarks: 'ASEAN petrochemical restocking lifted polymer premiums.',
+      },
+      PRefChem: {
+        realized: 268_950_000.0,
+        unrealized: 548_200_000.0,
+        remarks: 'Diesel export arbitrage open from Pengerang complex.',
       },
     },
   },
@@ -255,10 +290,15 @@ const SAMPLE_SEEDS: DailySeed[] = [
         unrealized: 225_400_000.0,
         remarks: 'Additive cost pass-through normalized margins.',
       },
-      ORIM: {
-        realized: 579_800_000.0,
-        unrealized: 982_100_000.0,
+      PECL: {
+        realized: 319_450_000.0,
+        unrealized: 430_100_000.0,
         remarks: 'Petrochemical naphtha cargo tender awarded.',
+      },
+      PRefChem: {
+        realized: 270_800_000.0,
+        unrealized: 552_900_000.0,
+        remarks: 'Refining feedstock margin recovery on prompt runs.',
       },
     },
   },
@@ -286,10 +326,15 @@ const SAMPLE_SEEDS: DailySeed[] = [
         unrealized: 224_600_000.0,
         remarks: 'Month-end working capital FX hedge alignment.',
       },
-      ORIM: {
-        realized: 580_100_000.0,
-        unrealized: 979_500_000.0,
-        remarks: 'Month-end paper book roll from Nov to Dec.',
+      PECL: {
+        realized: 320_100_000.0,
+        unrealized: 428_500_000.0,
+        remarks: 'Month-end petrochemical derivative roll from Nov to Dec.',
+      },
+      PRefChem: {
+        realized: 271_400_000.0,
+        unrealized: 550_200_000.0,
+        remarks: 'Month-end Pengerang product inventory valuation.',
       },
     },
   },
@@ -317,9 +362,14 @@ const SAMPLE_SEEDS: DailySeed[] = [
         unrealized: 225_800_000.0,
         remarks: 'Synthetic lubricant shipment volume increase.',
       },
-      ORIM: {
-        realized: 580_640_000.0,
-        unrealized: 983_200_000.0,
+      PECL: {
+        realized: 321_200_000.0,
+        unrealized: 431_600_000.0,
+        remarks: 'December polymer lifting nominations confirmed.',
+      },
+      PRefChem: {
+        realized: 272_640_000.0,
+        unrealized: 554_100_000.0,
         remarks: 'Gasoline blending margin expansion in Pengerang.',
       },
     },
@@ -348,9 +398,14 @@ const SAMPLE_SEEDS: DailySeed[] = [
         unrealized: 226_570_193.0,
         remarks: 'P&L movement is due to regional base oil MTM gain.',
       },
-      ORIM: {
-        realized: 581_180_022.0,
-        unrealized: 985_044_087.0,
+      PECL: {
+        realized: 322_050_000.0,
+        unrealized: 433_400_000.0,
+        remarks: 'P&L movement is due to regional olefins margin expansion.',
+      },
+      PRefChem: {
+        realized: 273_480_000.0,
+        unrealized: 556_200_000.0,
         remarks: 'P&L movement is due to distillate crack spread rally.',
       },
     },
@@ -379,9 +434,14 @@ const SAMPLE_SEEDS: DailySeed[] = [
         unrealized: 227_140_800.0,
         remarks: 'P&L movement is due to APAC distributor restocking.',
       },
-      ORIM: {
-        realized: 581_645_200.0,
-        unrealized: 986_120_400.0,
+      PECL: {
+        realized: 322_640_000.0,
+        unrealized: 434_120_000.0,
+        remarks: 'P&L movement is due to APAC polymer contract repricing.',
+      },
+      PRefChem: {
+        realized: 274_150_000.0,
+        unrealized: 557_800_000.0,
         remarks: 'P&L movement is due to Singapore gasoil paper rally.',
       },
     },
@@ -410,9 +470,14 @@ const SAMPLE_SEEDS: DailySeed[] = [
         unrealized: 225_910_200.0,
         remarks: 'Steady commercial lubricants volume.',
       },
-      ORIM: {
-        realized: 582_310_800.0,
-        unrealized: 981_450_900.0,
+      PECL: {
+        realized: 323_180_000.0,
+        unrealized: 431_200_000.0,
+        remarks: 'Year-end customer inventory optimization on specialty chemicals.',
+      },
+      PRefChem: {
+        realized: 274_900_000.0,
+        unrealized: 553_400_000.0,
         remarks: 'Profit taking on prompt mogas spreads.',
       },
     },
@@ -441,10 +506,15 @@ const SAMPLE_SEEDS: DailySeed[] = [
         unrealized: 228_490_600.0,
         remarks: 'High-margin EV & industrial fluids contract recognition.',
       },
-      ORIM: {
-        realized: 584_090_300.0,
-        unrealized: 989_720_500.0,
-        remarks: 'Middle distillate inventory revaluation uplift.',
+      PECL: {
+        realized: 324_520_000.0,
+        unrealized: 436_950_000.0,
+        remarks: 'Higher petrochemical derivative spreads and Asia restocking.',
+      },
+      PRefChem: {
+        realized: 276_850_000.0,
+        unrealized: 562_700_000.0,
+        remarks: 'Middle distillate inventory revaluation uplift at Pengerang.',
       },
     },
   },

@@ -1,13 +1,15 @@
 import React, { useMemo, useState } from 'react';
 import { Search, ArrowUpDown } from 'lucide-react';
-import { PnlRecord, StatusFilter } from '../types/pnl';
-import { formatCurrency } from '../utils/pnlCalculations';
+import { CurrencyCode, FxRates, PnlRecord, StatusFilter } from '../types/pnl';
+import { DEFAULT_FX_RATES, formatCurrency } from '../utils/pnlCalculations';
 import { InfoTip } from './InfoTip';
 
 interface EntityLedgerTableProps {
   records: PnlRecord[];
   selectedEntity: string | null;
   statusFilter: StatusFilter;
+  currency: CurrencyCode;
+  fxRates: FxRates;
 }
 
 type SortField = 'date' | 'entity' | 'pnl';
@@ -16,6 +18,8 @@ export const EntityLedgerTable: React.FC<EntityLedgerTableProps> = ({
   records,
   selectedEntity,
   statusFilter,
+  currency,
+  fxRates = DEFAULT_FX_RATES,
 }) => {
   const [query, setQuery] = useState('');
   const [sortField, setSortField] = useState<SortField>('date');
@@ -127,7 +131,7 @@ export const EntityLedgerTable: React.FC<EntityLedgerTableProps> = ({
                   onClick={() => toggleSort('pnl')}
                   className="inline-flex items-center gap-1 hover:text-slate-900 ml-auto cursor-pointer"
                 >
-                  P&amp;L Today
+                  P&amp;L Today ({currency})
                   <ArrowUpDown className="w-3 h-3" />
                 </button>
               </th>
@@ -166,7 +170,7 @@ export const EntityLedgerTable: React.FC<EntityLedgerTableProps> = ({
                       row.pnlToday < 0 ? 'text-red-600' : 'text-slate-900'
                     }`}
                   >
-                    {formatCurrency(row.pnlToday)}
+                    {formatCurrency(row.pnlToday, false, currency, fxRates)}
                   </td>
                   <td className="py-2.5 px-4 text-slate-600">
                     {row.remarks || '—'}

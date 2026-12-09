@@ -1,8 +1,9 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { TrendingUp, TrendingDown } from 'lucide-react';
-import { DailySeriesPoint, StatusFilter } from '../types/pnl';
+import { CurrencyCode, DailySeriesPoint, FxRates, StatusFilter } from '../types/pnl';
 import {
+  DEFAULT_FX_RATES,
   formatCurrency,
   formatSignedCurrency,
   formatSignedPercent,
@@ -15,6 +16,8 @@ interface HistoricalPnlChartsProps {
   mddLimit: number;
   statusFilter: StatusFilter;
   onStatusFilterChange: (next: StatusFilter) => void;
+  currency: CurrencyCode;
+  fxRates: FxRates;
 }
 
 const CHART_WIDTH = 960;
@@ -33,6 +36,8 @@ export const HistoricalPnlCharts: React.FC<HistoricalPnlChartsProps> = ({
   mddLimit,
   statusFilter,
   onStatusFilterChange,
+  currency,
+  fxRates = DEFAULT_FX_RATES,
 }) => {
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
   const [drawdownUnit, setDrawdownUnit] = useState<'abs' | 'pct'>('abs');
@@ -159,7 +164,7 @@ export const HistoricalPnlCharts: React.FC<HistoricalPnlChartsProps> = ({
       return {
         val,
         y: getY(val),
-        label: formatCurrency(val, true),
+        label: formatCurrency(val, true, currency, fxRates),
       };
     });
 
@@ -173,7 +178,7 @@ export const HistoricalPnlCharts: React.FC<HistoricalPnlChartsProps> = ({
             ? '0'
             : drawdownUnit === 'pct'
               ? `${val.toFixed(2)}%`
-              : formatCurrency(val, true),
+              : formatCurrency(val, true, currency, fxRates),
       };
     });
 
@@ -202,7 +207,7 @@ export const HistoricalPnlCharts: React.FC<HistoricalPnlChartsProps> = ({
       limitLineY,
       xLabelIndices,
     };
-  }, [series, drawdownUnit, mddLimit, plotWidth, pnlPlotHeight, ddPlotHeight]);
+  }, [series, drawdownUnit, mddLimit, plotWidth, pnlPlotHeight, ddPlotHeight, currency, fxRates]);
 
   const handlePointerMove = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!containerRef.current || !geometry || series.length === 0) return;
@@ -251,7 +256,7 @@ export const HistoricalPnlCharts: React.FC<HistoricalPnlChartsProps> = ({
                 <strong className="font-semibold text-slate-800">
                   {maxDdPoint.runningPeakDateLabel}
                 </strong>{' '}
-                ({formatCurrency(maxDdPoint.runningPeak, true)})
+                ({formatCurrency(maxDdPoint.runningPeak, true, currency, fxRates)})
               </span>
               <span aria-hidden="true">·</span>
               <span>
@@ -259,7 +264,7 @@ export const HistoricalPnlCharts: React.FC<HistoricalPnlChartsProps> = ({
                 <strong className="font-semibold text-red-600">
                   {maxDdPoint.dateLabel}
                 </strong>{' '}
-                ({formatCurrency(maxDdPoint.drawdownAmount, true)} /{' '}
+                ({formatCurrency(maxDdPoint.drawdownAmount, true, currency, fxRates)} /{' '}
                 {maxDdPoint.drawdownPct.toFixed(2)}%)
               </span>
             </div>
@@ -372,14 +377,14 @@ export const HistoricalPnlCharts: React.FC<HistoricalPnlChartsProps> = ({
                       {statusFilter === 'ALL' ? 'Total P&L' : `${statusFilter} P&L`}
                     </span>
                     <span className="font-bold text-white">
-                      {formatCurrency(activePoint.data.value)}
+                      {formatCurrency(activePoint.data.value, false, currency, fxRates)}
                     </span>
                   </div>
 
                   {statusFilter === 'ALL' && (
                     <div className="flex items-center justify-between text-[11px] text-slate-400">
-                      <span>R: {formatCurrency(activePoint.data.realized, true)}</span>
-                      <span>U: {formatCurrency(activePoint.data.unrealized, true)}</span>
+                      <span>R: {formatCurrency(activePoint.data.realized, true, currency, fxRates)}</span>
+                      <span>U: {formatCurrency(activePoint.data.unrealized, true, currency, fxRates)}</span>
                     </div>
                   )}
 
@@ -397,7 +402,7 @@ export const HistoricalPnlCharts: React.FC<HistoricalPnlChartsProps> = ({
                       ) : (
                         <TrendingDown className="w-3 h-3" />
                       )}
-                      {formatSignedCurrency(activePoint.data.dailyChange, true)} (
+                      {formatSignedCurrency(activePoint.data.dailyChange, true, currency, fxRates)} (
                       {formatSignedPercent(activePoint.data.dailyChangePct)})
                     </span>
                   </div>
@@ -413,7 +418,7 @@ export const HistoricalPnlCharts: React.FC<HistoricalPnlChartsProps> = ({
                           : 'text-slate-300'
                       }`}
                     >
-                      {formatCurrency(activePoint.data.drawdownAmount, true)} (
+                      {formatCurrency(activePoint.data.drawdownAmount, true, currency, fxRates)} (
                       {activePoint.data.drawdownPct.toFixed(2)}%)
                     </span>
                   </div>
@@ -561,7 +566,7 @@ export const HistoricalPnlCharts: React.FC<HistoricalPnlChartsProps> = ({
             {drawdownUnit === 'abs' && mddLimit > 0 && (
               <span className="inline-flex items-center gap-1.5 text-[11px] text-amber-700 font-medium tabular-nums">
                 <span className="w-3 h-0.5 border-t border-dashed border-amber-600 inline-block" />
-                Limit (-{formatCurrency(mddLimit, true)})
+                Limit (-{formatCurrency(mddLimit, true, currency, fxRates)})
               </span>
             )}
           </div>

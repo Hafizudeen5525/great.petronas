@@ -6,11 +6,15 @@ export type LimitHealthStatus = 'within' | 'warning' | 'breach';
 
 export type GroupLimitMode = 'sum' | 'custom';
 
+export type CurrencyCode = 'USD' | 'MYR' | 'CAD';
+
+export type FxRates = Record<CurrencyCode, number>;
+
 export interface PnlRecord {
   id: string;
   dateKey: string; // YYYY-MM-DD for accurate chronological sorting
   dateLabel: string; // e.g., "03 Dec"
-  entity: string; // e.g., "PLL", "PETCO", "PEGT", "PLI", "ORIM"
+  entity: string; // e.g., "PLL", "PETCO", "PEGT", "PLI", "PECL", "PRefChem"
   pnlToday: number;
   status: PnlStatusType;
   remarks: string;

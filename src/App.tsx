@@ -15,6 +15,7 @@ import {
   SlidersHorizontal,
   Ship,
   MessageSquareText,
+  FileDown,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import {
@@ -24,6 +25,8 @@ import {
 } from './data/sampleData';
 import { DEFAULT_SAMPLE_PLL_RECORDS } from './data/samplePllData';
 import {
+  CurrencyCode,
+  FxRates,
   GroupLimitMode,
   PllStrategyRecord,
   PnlRecord,
@@ -33,10 +36,12 @@ import {
 } from './types/pnl';
 import {
   DEFAULT_ENTITY_MDD_LIMITS,
+  DEFAULT_FX_RATES,
   computeDailySeries,
   computeEntitySummaries,
   computeMddUtilization,
   computeSpotPriceSummaries,
+  convertCurrency,
   formatCurrency,
   formatSignedCurrency,
   formatSignedPercent,
@@ -50,6 +55,7 @@ import {
   readWorkbookFromBuffer,
 } from './utils/excelParser';
 import { parsePllMasterSheet } from './utils/pllParser';
+import { downloadDashboardReportPdf } from './utils/reportExporter';
 import { GreatLogo } from './components/GreatLogo';
 import { InfoTip } from './components/InfoTip';
 import { HistoricalPnlCharts } from './components/HistoricalPnlCharts';
@@ -57,12 +63,15 @@ import { SpotPriceCards } from './components/SpotPriceCards';
 import { EntityLedgerTable } from './components/EntityLedgerTable';
 import { DataInputView } from './components/DataInputView';
 import { PllDeepDiveView } from './components/PllDeepDiveView';
+import { MddSpeedometer } from './components/MddSpeedometer';
 
 type ActiveTab = 'dashboard' | 'pll-deep-dive' | 'data-input';
 
-const STORAGE_LIMITS_KEY = 'great_entity_mdd_limits_v1';
+const STORAGE_LIMITS_KEY = 'great_entity_mdd_limits_v2';
 const STORAGE_GROUP_MODE_KEY = 'great_group_limit_mode_v1';
 const STORAGE_GROUP_CUSTOM_KEY = 'great_custom_group_limit_v1';
+const STORAGE_CURRENCY_KEY = 'great_currency_v1';
+const STORAGE_FX_RATES_KEY = 'great_fx_rates_v1';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
@@ -100,13 +109,54 @@ export default function App() {
 
   const [entityLimits, setEntityLimits] = useState<Record<string, number>>(() => {
     try {
-      const saved = localStorage.getItem(STORAGE_LIMITS_KEY);
-      if (saved) return JSON.parse(saved);
+      const saved =
+        localStorage.getItem(STORAGE_LIMITS_KEY) ??
+        localStorage.getItem('great_entity_mdd_limits_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved) as Record<string, number>;
+        const { ORIM: _removed, ...rest } = parsed;
+        return { ...DEFAULT_ENTITY_MDD_LIMITS, ...rest };
+      }
     } catch {
       // ignore storage failure
     }
     return { ...DEFAULT_ENTITY_MDD_LIMITS };
   });
+
+  const [currency, setCurrency] = useState<CurrencyCode>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_CURRENCY_KEY);
+      if (saved === 'USD' || saved === 'MYR' || saved === 'CAD') return saved;
+    } catch {
+      // ignore
+    }
+    return 'USD';
+  });
+
+  const [fxRates, setFxRates] = useState<FxRates>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_FX_RATES_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved) as Partial<FxRates>;
+        return {
+          USD: 1,
+          MYR:
+            typeof parsed.MYR === 'number' && parsed.MYR > 0
+              ? parsed.MYR
+              : DEFAULT_FX_RATES.MYR,
+          CAD:
+            typeof parsed.CAD === 'number' && parsed.CAD > 0
+              ? parsed.CAD
+              : DEFAULT_FX_RATES.CAD,
+        };
+      }
+    } catch {
+      // ignore
+    }
+    return { ...DEFAULT_FX_RATES };
+  });
+
+  const [isExportingReport, setIsExportingReport] = useState(false);
 
   const [groupLimitMode, setGroupLimitMode] = useState<GroupLimitMode>(() => {
     try {
@@ -128,7 +178,7 @@ export default function App() {
     } catch {
       // ignore
     }
-    return 160_000_000;
+    return 195_000_000;
   });
 
   const [isEditingLimitsInline, setIsEditingLimitsInline] = useState(false);
@@ -140,6 +190,15 @@ export default function App() {
       // ignore
     }
   }, [entityLimits]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_CURRENCY_KEY, currency);
+      localStorage.setItem(STORAGE_FX_RATES_KEY, JSON.stringify(fxRates));
+    } catch {
+      // ignore
+    }
+  }, [currency, fxRates]);
 
   useEffect(() => {
     try {
@@ -234,12 +293,22 @@ export default function App() {
   };
 
   const formatSignedMil = (val: number): string => {
-    const sign = val > 0 ? '+' : val < 0 ? '-' : '';
-    const abs = Math.abs(val);
+    const converted = convertCurrency(val, currency, fxRates);
+    const sign = converted > 0 ? '+' : converted < 0 ? '-' : '';
+    const abs = Math.abs(converted);
+    const symbol = currency === 'MYR' ? 'RM ' : currency === 'CAD' ? 'C$' : '$';
     if (abs >= 1_000_000) {
-      return `${sign}${(abs / 1_000_000).toFixed(2)} mil`;
+      return `${sign}${symbol}${(abs / 1_000_000).toFixed(2)} mil`;
     }
-    return `${sign}${formatCurrency(abs, true)}`;
+    return formatSignedCurrency(val, true, currency, fxRates);
+  };
+
+  const handleUpdateFxRate = (code: 'MYR' | 'CAD', rate: number) => {
+    setFxRates((prev) => ({ ...prev, [code]: rate }));
+  };
+
+  const handleResetFxRates = () => {
+    setFxRates({ ...DEFAULT_FX_RATES });
   };
 
   const handleUpdateEntityLimit = (entity: string, limit: number) => {
@@ -252,7 +321,36 @@ export default function App() {
   const handleResetLimits = () => {
     setEntityLimits({ ...DEFAULT_ENTITY_MDD_LIMITS });
     setGroupLimitMode('sum');
-    setCustomGroupLimit(160_000_000);
+    setCustomGroupLimit(195_000_000);
+  };
+
+  const handleDownloadReport = async () => {
+    if (isExportingReport) return;
+    setIsExportingReport(true);
+    try {
+      const mover = displayMover;
+      await downloadDashboardReportPdf({
+        scopeLabel: scopeTitle,
+        selectedEntity,
+        statusFilter,
+        currency,
+        fxRates,
+        latestActive,
+        prevActive,
+        activeMddMetrics,
+        activeScopeMddLimit,
+        movementRemarkCause: mover ? formatRemarkCause(mover.latestRemarks) : 'EOD valuation',
+        movementRemarkEntity: mover?.entity ?? scopeTitle,
+        movementRemarkDeltaText: mover ? formatSignedMil(mover.dailyChange) : '0.00',
+        movementRemarkPctText: mover ? formatSignedPercent(mover.dailyChangePct) : '0.00%',
+        movementRemarkIsPositive: (mover?.dailyChange ?? 0) >= 0,
+        entitySummaries,
+        series: activeSeries,
+        spotPriceSummaries,
+      });
+    } finally {
+      setIsExportingReport(false);
+    }
   };
 
   const handleFileSelected = async (file: File) => {
@@ -585,13 +683,6 @@ export default function App() {
         ? 'text-amber-600'
         : 'text-[#007A76]';
 
-  const healthBarBg =
-    activeMddMetrics.healthStatus === 'breach'
-      ? 'bg-red-600'
-      : activeMddMetrics.healthStatus === 'warning'
-        ? 'bg-amber-500'
-        : 'bg-[#00A19C]';
-
   return (
     <MotionConfig reducedMotion="user">
       <div className="flex h-screen bg-slate-100 text-slate-900 overflow-hidden relative">
@@ -660,7 +751,7 @@ export default function App() {
               </div>
             </div>
 
-            <div className="flex items-center gap-2.5 shrink-0">
+            <div className="flex items-center gap-2 shrink-0">
               {activeTab === 'dashboard' && selectedEntity && (
                 <button
                   type="button"
@@ -672,11 +763,46 @@ export default function App() {
                 </button>
               )}
 
+              {activeTab !== 'pll-deep-dive' && (
+                <div
+                  className="inline-flex items-center p-0.5 bg-slate-100 rounded-lg border border-slate-200/80"
+                  role="group"
+                  aria-label="Display Currency"
+                >
+                  {(['USD', 'MYR', 'CAD'] as CurrencyCode[]).map((code) => (
+                    <button
+                      key={code}
+                      type="button"
+                      onClick={() => setCurrency(code)}
+                      className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                        currency === code
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-500 hover:text-slate-800'
+                      }`}
+                    >
+                      {code}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {activeTab === 'dashboard' && (
+                <button
+                  type="button"
+                  onClick={handleDownloadReport}
+                  disabled={isExportingReport}
+                  className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <FileDown className="w-3.5 h-3.5 text-[#00A19C]" />
+                  {isExportingReport ? 'Exporting...' : 'Download Report'}
+                </button>
+              )}
+
               {activeTab === 'dashboard' && (
                 <button
                   type="button"
                   onClick={() => setIsEditingLimitsInline((prev) => !prev)}
-                  className={`hidden sm:inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`hidden md:inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     isEditingLimitsInline
                       ? 'bg-slate-900 text-white border-slate-900'
                       : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
@@ -736,6 +862,10 @@ export default function App() {
                     groupLimitMode={groupLimitMode}
                     customGroupLimit={customGroupLimit}
                     groupEffectiveLimit={groupEffectiveLimit}
+                    currency={currency}
+                    fxRates={fxRates}
+                    onUpdateFxRate={handleUpdateFxRate}
+                    onResetFxRates={handleResetFxRates}
                     onUpdateEntityLimit={handleUpdateEntityLimit}
                     onGroupLimitModeChange={setGroupLimitMode}
                     onCustomGroupLimitChange={setCustomGroupLimit}
@@ -818,7 +948,7 @@ export default function App() {
                           </div>
                         </div>
 
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-3">
                           {entitySummaries.map((item) => {
                             const val =
                               entityLimits[item.entity] ??
@@ -881,7 +1011,7 @@ export default function App() {
                               />
                             ) : (
                               <div className="px-2.5 py-1.5 text-xs font-bold text-right text-[#004E4B] bg-white/80 border border-[#00A19C]/20 rounded-lg tabular-nums">
-                                {formatCurrency(groupEffectiveLimit, true)}
+                                {formatCurrency(groupEffectiveLimit, true, currency, fxRates)}
                               </div>
                             )}
                           </div>
@@ -914,7 +1044,9 @@ export default function App() {
                           </div>
 
                           <p className="mt-2.5 text-2xl font-bold tabular-nums text-slate-900 tracking-tight">
-                            {latestActive ? formatCurrency(latestActive.value) : '0.00'}
+                            {latestActive
+                              ? formatCurrency(latestActive.value, false, currency, fxRates)
+                              : '0.00'}
                           </p>
 
                           {latestActive && (
@@ -931,8 +1063,13 @@ export default function App() {
                                 ) : (
                                   <TrendingDown className="w-3.5 h-3.5" />
                                 )}
-                                {formatSignedCurrency(latestActive.dailyChange, true)} (
-                                {formatSignedPercent(latestActive.dailyChangePct)})
+                                {formatSignedCurrency(
+                                  latestActive.dailyChange,
+                                  true,
+                                  currency,
+                                  fxRates
+                                )}{' '}
+                                ({formatSignedPercent(latestActive.dailyChangePct)})
                               </span>
                               <span className="text-slate-400">
                                 {prevActive ? `vs ${prevActive.dateLabel}` : 'DoD'}
@@ -974,7 +1111,7 @@ export default function App() {
                               </span>
                               <span className="text-base font-bold text-[#007A76]">
                                 {latestActive
-                                  ? formatCurrency(latestActive.realized, true)
+                                  ? formatCurrency(latestActive.realized, true, currency, fxRates)
                                   : '—'}
                               </span>
                             </div>
@@ -984,7 +1121,12 @@ export default function App() {
                               </span>
                               <span className="text-base font-bold text-slate-800">
                                 {latestActive
-                                  ? formatCurrency(latestActive.unrealized, true)
+                                  ? formatCurrency(
+                                      latestActive.unrealized,
+                                      true,
+                                      currency,
+                                      fxRates
+                                    )
                                   : '—'}
                               </span>
                             </div>
@@ -1031,7 +1173,12 @@ export default function App() {
                                 Max Drawdown
                               </span>
                               <InfoTip
-                                text={`Peak ${formatCurrency(activeMddMetrics.mddPeakValue)} on ${activeMddMetrics.mddPeakDateLabel} before trough on ${activeMddMetrics.maxDrawdownDateLabel}.`}
+                                text={`Peak ${formatCurrency(
+                                  activeMddMetrics.mddPeakValue,
+                                  false,
+                                  currency,
+                                  fxRates
+                                )} on ${activeMddMetrics.mddPeakDateLabel} before trough on ${activeMddMetrics.maxDrawdownDateLabel}.`}
                               />
                             </div>
                             <span className="tabular-nums font-medium text-slate-600">
@@ -1040,7 +1187,12 @@ export default function App() {
                           </div>
 
                           <p className="mt-2.5 text-2xl font-bold tabular-nums text-red-600 tracking-tight">
-                            {formatCurrency(activeMddMetrics.maxDrawdownAmount)}
+                            {formatCurrency(
+                              activeMddMetrics.maxDrawdownAmount,
+                              false,
+                              currency,
+                              fxRates
+                            )}
                           </p>
 
                           <div className="mt-2.5 flex items-center justify-between text-xs tabular-nums text-slate-500">
@@ -1052,8 +1204,8 @@ export default function App() {
                       </AnimatePresence>
                     </div>
 
-                    {/* Card 4: Group / Entity MDD Limit Utilization */}
-                    <div className="bg-white border border-slate-200 rounded-2xl shadow-sm p-5 flex flex-col justify-between">
+                    {/* Card 4: Group / Entity MDD Limit Utilization Speedometer */}
+                    <div className="bg-white border border-slate-200 rounded-2xl shadow-sm px-5 py-4 flex flex-col justify-between">
                       <AnimatePresence mode="wait">
                         <motion.div
                           key={`kpi-limit-${selectedEntity ?? 'GROUP'}`}
@@ -1069,51 +1221,53 @@ export default function App() {
                               </span>
                               <InfoTip
                                 align="right"
-                                text={`Observed Max Drawdown divided by the configured MDD limit (${formatCurrency(activeMddMetrics.mddLimit)}).`}
+                                text={`Observed Max Drawdown divided by the configured MDD limit (${formatCurrency(
+                                  activeMddMetrics.mddLimit,
+                                  false,
+                                  currency,
+                                  fxRates
+                                )}). Warning at 75%, breach at 100%.`}
                               />
                             </div>
                             <span className={`font-semibold ${healthColorText}`}>{healthLabel}</span>
                           </div>
 
-                          <div className="mt-2.5 flex items-baseline justify-between gap-2 tabular-nums">
-                            <span className="text-2xl font-bold text-slate-900">
-                              {activeMddMetrics.utilizationPct.toFixed(1)}%
-                            </span>
-                            <span className="text-xs text-slate-500">
-                              / {formatCurrency(activeMddMetrics.mddLimit, true)}
-                            </span>
-                          </div>
+                          <MddSpeedometer
+                            utilizationPct={activeMddMetrics.utilizationPct}
+                            healthStatus={activeMddMetrics.healthStatus}
+                            limitLabel={formatCurrency(
+                              activeMddMetrics.mddLimit,
+                              true,
+                              currency,
+                              fxRates
+                            )}
+                          />
 
-                          <div className="mt-2.5">
-                            <div className="h-2 w-full bg-slate-100 rounded-full overflow-hidden">
-                              <div
-                                className={`h-full transition-all duration-300 ${healthBarBg}`}
-                                style={{
-                                  width: `${Math.min(100, Math.max(0, activeMddMetrics.utilizationPct))}%`,
-                                }}
-                              />
-                            </div>
-                            <div className="mt-1.5 flex items-center justify-between text-[11px] tabular-nums text-slate-500">
-                              <span>
-                                Legroom:{' '}
-                                <strong
-                                  className={
-                                    activeMddMetrics.remainingLegroom < 0
-                                      ? 'text-red-600'
-                                      : 'text-slate-700'
-                                  }
-                                >
-                                  {formatCurrency(activeMddMetrics.remainingLegroom, true)}
-                                </strong>
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => setIsEditingLimitsInline(true)}
-                                className="font-semibold text-[#007A76] hover:underline cursor-pointer"
+                          <div className="mt-1.5 flex items-center justify-between text-[11px] tabular-nums text-slate-500">
+                            <span>
+                              Legroom:{' '}
+                              <strong
+                                className={
+                                  activeMddMetrics.remainingLegroom < 0
+                                    ? 'text-red-600'
+                                    : 'text-slate-700'
+                                }
                               >
-                                Edit
-                              </button>
-                            </div>
+                                {formatCurrency(
+                                  activeMddMetrics.remainingLegroom,
+                                  true,
+                                  currency,
+                                  fxRates
+                                )}
+                              </strong>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setIsEditingLimitsInline(true)}
+                              className="font-semibold text-[#007A76] hover:underline cursor-pointer"
+                            >
+                              Edit
+                            </button>
                           </div>
                         </motion.div>
                       </AnimatePresence>
@@ -1236,7 +1390,7 @@ export default function App() {
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
                       {entitySummaries.map((item) => {
                         const isSelected = selectedEntity === item.entity;
                         const isDimmed = selectedEntity !== null && !isSelected;
@@ -1283,14 +1437,14 @@ export default function App() {
                           >
                             <div className="flex items-center justify-between gap-2">
                               <span
-                                className={`text-sm font-bold tracking-tight ${
+                                className={`text-sm font-bold tracking-tight truncate ${
                                   isSelected ? 'text-[#2EC4B6]' : 'text-slate-900'
                                 }`}
                               >
                                 {item.entity}
                               </span>
                               <span
-                                className={`text-[11px] tabular-nums flex items-center gap-0.5 ${
+                                className={`text-[11px] tabular-nums flex items-center gap-0.5 shrink-0 ${
                                   isSelected ? 'text-slate-300' : 'text-slate-500'
                                 }`}
                               >
@@ -1300,10 +1454,10 @@ export default function App() {
                             </div>
 
                             <p className="mt-2 text-lg font-bold tabular-nums tracking-tight">
-                              {formatCurrency(item.latestPnl)}
+                              {formatCurrency(item.latestPnl, true, currency, fxRates)}
                             </p>
 
-                            <div className="mt-1 flex items-center gap-1.5 text-xs tabular-nums">
+                            <div className="mt-1 flex items-center gap-1 text-xs tabular-nums whitespace-nowrap">
                               <span
                                 className={`inline-flex items-center gap-1 font-semibold ${
                                   isPositive
@@ -1320,9 +1474,14 @@ export default function App() {
                                 ) : (
                                   <TrendingDown className="w-3 h-3" />
                                 )}
-                                {formatSignedCurrency(item.dailyChange, true)}
+                                {formatSignedCurrency(
+                                  item.dailyChange,
+                                  true,
+                                  currency,
+                                  fxRates
+                                )}
                               </span>
-                              <span className="text-slate-400">
+                              <span className="text-slate-400 text-[11px]">
                                 ({formatSignedPercent(item.dailyChangePct)})
                               </span>
                             </div>
@@ -1332,15 +1491,15 @@ export default function App() {
                                 isSelected ? 'border-slate-800' : 'border-slate-100'
                               }`}
                             >
-                              <div className="flex items-center justify-between text-[11px] tabular-nums mb-1.5">
+                              <div className="flex items-center justify-between text-[11px] tabular-nums mb-1.5 gap-1">
                                 <span
-                                  className={
+                                  className={`truncate ${
                                     isSelected ? 'text-slate-400' : 'text-slate-500'
-                                  }
+                                  }`}
                                 >
-                                  MDD ({formatCurrency(item.mddLimit, true)})
+                                  MDD ({formatCurrency(item.mddLimit, true, currency, fxRates)})
                                 </span>
-                                <span className={`font-bold ${utilTextClass}`}>
+                                <span className={`font-bold shrink-0 ${utilTextClass}`}>
                                   {item.mddUtilizationPct.toFixed(1)}%
                                 </span>
                               </div>
@@ -1373,6 +1532,8 @@ export default function App() {
                     mddLimit={activeScopeMddLimit}
                     statusFilter={statusFilter}
                     onStatusFilterChange={setStatusFilter}
+                    currency={currency}
+                    fxRates={fxRates}
                   />
 
                   {/* 4. Market Spot Price Ticker & Dynamic Price Cards under Historical P&L */}
@@ -1386,6 +1547,8 @@ export default function App() {
                     records={records}
                     selectedEntity={selectedEntity}
                     statusFilter={statusFilter}
+                    currency={currency}
+                    fxRates={fxRates}
                   />
                 </motion.div>
               )}

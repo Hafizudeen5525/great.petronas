@@ -1,6 +1,8 @@
 import {
+  CurrencyCode,
   DailySeriesPoint,
   EntitySummary,
+  FxRates,
   LimitHealthStatus,
   MddUtilizationMetrics,
   PnlRecord,
@@ -15,13 +17,38 @@ export const DEFAULT_ENTITY_MDD_LIMITS: Record<string, number> = {
   PETCO: 45_000_000,
   PEGT: 35_000_000,
   PLI: 25_000_000,
-  ORIM: 45_000_000,
+  PECL: 30_000_000,
+  PRefChem: 35_000_000,
 };
 
 export const FALLBACK_ENTITY_MDD_LIMIT = 30_000_000;
 
+export const DEFAULT_FX_RATES: FxRates = {
+  USD: 1,
+  MYR: 4.45,
+  CAD: 1.41,
+};
+
+export const CURRENCY_META: Record<
+  CurrencyCode,
+  { code: CurrencyCode; symbol: string; label: string }
+> = {
+  USD: { code: 'USD', symbol: '$', label: 'US Dollar' },
+  MYR: { code: 'MYR', symbol: 'RM ', label: 'Malaysian Ringgit' },
+  CAD: { code: 'CAD', symbol: 'C$', label: 'Canadian Dollar' },
+};
+
+export function convertCurrency(
+  valueUsd: number,
+  currency: CurrencyCode = 'USD',
+  fxRates: FxRates = DEFAULT_FX_RATES
+): number {
+  const rate = currency === 'USD' ? 1 : fxRates[currency] || DEFAULT_FX_RATES[currency];
+  return valueUsd * rate;
+}
+
 export function getDefaultEntityLimit(entity: string): number {
-  return DEFAULT_ENTITY_MDD_LIMITS[entity.toUpperCase()] ?? FALLBACK_ENTITY_MDD_LIMIT;
+  return DEFAULT_ENTITY_MDD_LIMITS[entity] ?? DEFAULT_ENTITY_MDD_LIMITS[entity.toUpperCase()] ?? FALLBACK_ENTITY_MDD_LIMIT;
 }
 
 export function getLimitHealthStatus(utilizationPct: number): LimitHealthStatus {
@@ -30,31 +57,44 @@ export function getLimitHealthStatus(utilizationPct: number): LimitHealthStatus 
   return 'within';
 }
 
-export function formatCurrency(value: number, compact = false): string {
-  const absVal = Math.abs(value);
-  const sign = value < 0 ? '-' : '';
+export function formatCurrency(
+  value: number,
+  compact = false,
+  currency?: CurrencyCode,
+  fxRates: FxRates = DEFAULT_FX_RATES
+): string {
+  const converted = currency ? convertCurrency(value, currency, fxRates) : value;
+  const absVal = Math.abs(converted);
+  const sign = converted < 0 ? '-' : '';
+  const prefix = currency ? CURRENCY_META[currency].symbol : '';
 
   if (compact) {
     if (absVal >= 1_000_000_000) {
-      return `${sign}${(absVal / 1_000_000_000).toFixed(2)}B`;
+      return `${sign}${prefix}${(absVal / 1_000_000_000).toFixed(2)}B`;
     }
     if (absVal >= 1_000_000) {
-      return `${sign}${(absVal / 1_000_000).toFixed(2)}M`;
+      return `${sign}${prefix}${(absVal / 1_000_000).toFixed(2)}M`;
     }
     if (absVal >= 1_000) {
-      return `${sign}${(absVal / 1_000).toFixed(1)}K`;
+      return `${sign}${prefix}${(absVal / 1_000).toFixed(1)}K`;
     }
   }
 
-  return `${sign}${absVal.toLocaleString('en-US', {
+  return `${sign}${prefix}${absVal.toLocaleString('en-US', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;
 }
 
-export function formatSignedCurrency(value: number, compact = false): string {
-  const prefix = value > 0 ? '+' : '';
-  return `${prefix}${formatCurrency(value, compact)}`;
+export function formatSignedCurrency(
+  value: number,
+  compact = false,
+  currency?: CurrencyCode,
+  fxRates: FxRates = DEFAULT_FX_RATES
+): string {
+  const converted = currency ? convertCurrency(value, currency, fxRates) : value;
+  const prefix = converted > 0 ? '+' : '';
+  return `${prefix}${formatCurrency(converted, compact, currency, { USD: 1, MYR: 1, CAD: 1 })}`;
 }
 
 export function formatSignedPercent(value: number): string {
