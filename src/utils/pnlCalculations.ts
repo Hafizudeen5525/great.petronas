@@ -62,6 +62,14 @@ export function getDefaultEntityLimit(entity: string): number {
   return DEFAULT_ENTITY_MDD_LIMITS[entity] ?? DEFAULT_ENTITY_MDD_LIMITS[entity.toUpperCase()] ?? FALLBACK_ENTITY_MDD_LIMIT;
 }
 
+export function getEntityLimitName(entity: string | null | undefined): string {
+  return entity?.toUpperCase() === 'PETCO' ? 'Max Loss' : 'MDD';
+}
+
+export function getEntityLimitFullName(entity: string | null | undefined): string {
+  return entity?.toUpperCase() === 'PETCO' ? 'Max Loss Limit' : 'MDD Limit';
+}
+
 export function getLimitHealthStatus(utilizationPct: number): LimitHealthStatus {
   if (utilizationPct >= 100) return 'breach';
   if (utilizationPct >= 75) return 'warning';

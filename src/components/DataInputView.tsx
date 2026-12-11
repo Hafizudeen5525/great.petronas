@@ -27,6 +27,7 @@ import {
   formatCurrency,
   gerlMyrToUsd,
   getDefaultEntityLimit,
+  getEntityLimitFullName,
 } from '../utils/pnlCalculations';
 import { InfoTip } from './InfoTip';
 
@@ -688,20 +689,9 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
             <div className="inline-flex items-center p-1 bg-slate-100 rounded-xl border border-slate-200/70">
               <button
                 type="button"
-                onClick={() => onGroupLimitModeChange('gerl')}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all whitespace-nowrap shrink-0 cursor-pointer ${
-                  groupLimitMode === 'gerl'
-                    ? 'bg-white text-slate-900 shadow-sm'
-                    : 'text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                GERL
-              </button>
-              <button
-                type="button"
                 onClick={() => onGroupLimitModeChange('sum')}
                 className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all whitespace-nowrap shrink-0 cursor-pointer ${
-                  groupLimitMode === 'sum'
+                  groupLimitMode !== 'custom'
                     ? 'bg-white text-slate-900 shadow-sm'
                     : 'text-slate-500 hover:text-slate-800'
                 }`}
@@ -736,7 +726,7 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
               />
             ) : (
               <span className="text-xs text-slate-600 tabular-nums px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl">
-                Group:{' '}
+                Group MDD Limit:{' '}
                 <strong className="text-slate-900">
                   {formatCurrency(groupEffectiveLimit, true, currency, fxRates)}
                 </strong>
@@ -797,7 +787,7 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
               <div className="lg:col-span-7">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums mb-1.5">
                   <span className="font-semibold text-slate-700">
-                    Entity MDD Limits vs GERL
+                    Group Risk Limits vs GERL
                   </span>
                   <span className="text-slate-600">
                     <strong className="text-slate-900">
@@ -836,7 +826,7 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
                 <th className="py-2.5 px-4 whitespace-nowrap">Entity</th>
                 <th className="py-2.5 px-4 text-right whitespace-nowrap">Latest P&amp;L</th>
                 <th className="py-2.5 px-4 text-right whitespace-nowrap">Max Drawdown</th>
-                <th className="py-2.5 px-4 text-right whitespace-nowrap">MDD Limit (USD)</th>
+                <th className="py-2.5 px-4 text-right whitespace-nowrap">MDD / Max Loss Limit (USD)</th>
                 <th className="py-2.5 px-4 text-right whitespace-nowrap">Utilized</th>
                 <th className="py-2.5 px-4 text-right whitespace-nowrap">Legroom</th>
                 <th className="py-2.5 px-4 whitespace-nowrap">Status</th>
@@ -862,7 +852,12 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
                 return (
                   <tr key={item.entity} className="hover:bg-slate-50/70">
                     <td className="py-3 px-4 font-bold text-slate-900 whitespace-nowrap">
-                      {item.entity}
+                      <span>{item.entity}</span>
+                      {item.entity.toUpperCase() === 'PETCO' && (
+                        <span className="ml-1.5 text-[10px] font-semibold text-slate-500">
+                          (Max Loss)
+                        </span>
+                      )}
                     </td>
                     <td className="py-3 px-4 text-right tabular-nums text-slate-700 whitespace-nowrap">
                       {formatCurrency(item.latestPnl, true, currency, fxRates)}
@@ -880,7 +875,7 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
                           type="number"
                           min={0}
                           step={10000}
-                          aria-label={`MDD Limit for ${item.entity}`}
+                          aria-label={`${getEntityLimitFullName(item.entity)} for ${item.entity}`}
                           value={currentLimit}
                           onChange={(e) =>
                             onUpdateEntityLimit(

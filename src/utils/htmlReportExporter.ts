@@ -104,12 +104,18 @@ export function buildInteractiveHtmlDocument(
   .container { max-width: 1400px; margin: 0 auto; padding: 20px 24px 40px; display: flex; flex-direction: column; gap: 20px; }
   .card { background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 16px; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04); }
 
-  /* KPI Grid */
-  .kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
-  @media (max-width: 1120px) { .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-  @media (max-width: 620px) { .kpi-grid { grid-template-columns: 1fr; } }
+  /* KPI & Speedometer Grids */
+  .kpi-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+  .gauge-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  @media (max-width: 900px) { .kpi-grid, .gauge-grid { grid-template-columns: 1fr; } }
 
-  .kpi-card { padding: 18px 20px; display: flex; flex-direction: column; justify-content: space-between; min-height: 138px; }
+  .kpi-card { padding: 18px 20px; display: flex; flex-direction: column; justify-content: space-between; min-height: 132px; }
+  .gauge-card { padding: 16px 20px; }
+  .gauge-body { margin-top: 10px; display: flex; align-items: center; gap: 18px; }
+  @media (max-width: 560px) { .gauge-body { flex-direction: column; align-items: stretch; } }
+  .gauge-stats { flex: 1; min-width: 0; border-left: 1px solid #F1F5F9; padding-left: 16px; display: flex; flex-direction: column; gap: 9px; font-size: 12px; }
+  @media (max-width: 560px) { .gauge-stats { border-left: 0; padding-left: 0; border-top: 1px solid #F1F5F9; padding-top: 10px; } }
+  .gauge-stat-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
   .kpi-head { display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: #64748B; }
   .kpi-title { font-weight: 600; color: #334155; }
   .kpi-val { margin-top: 10px; font-size: 24px; font-weight: 700; letter-spacing: -0.02em; color: #0F172A; }
@@ -241,6 +247,9 @@ export function buildInteractiveHtmlDocument(
   <main class="container">
     <!-- KPI Strip -->
     <section class="kpi-grid" id="kpi-strip"></section>
+
+    <!-- Dual Risk Speedometers -->
+    <section class="gauge-grid" id="gauge-strip"></section>
 
     <!-- Movement Remarks -->
     <section class="card remark-card" id="remark-banner"></section>
@@ -571,19 +580,26 @@ export function buildInteractiveHtmlDocument(
       return 'M ' + p1.x.toFixed(2) + ' ' + p1.y.toFixed(2) + ' A ' + r + ' ' + r + ' 0 0 1 ' + p2.x.toFixed(2) + ' ' + p2.y.toFixed(2);
     }
 
-    function renderSpeedometerSvg(mdd) {
+    function limitName(ent) {
+      return (ent && ent.toUpperCase() === 'PETCO') ? 'Max Loss' : 'MDD';
+    }
+    function limitFullName(ent) {
+      return (ent && ent.toUpperCase() === 'PETCO') ? 'Max Loss Limit' : 'MDD Limit';
+    }
+
+    function renderSpeedometerSvg(utilizationPct, healthStatus, limitAmount) {
       var cx = 90, cy = 78, r = 56;
-      var clampedPct = Math.max(0, Math.min(120, mdd.utilizationPct));
+      var clampedPct = Math.max(0, Math.min(120, utilizationPct));
       var rad = Math.PI * (1 - clampedPct / 120);
       var tip = { x: cx + (r - 8) * Math.cos(rad), y: cy - (r - 8) * Math.sin(rad) };
       var lft = { x: cx + 3.5 * Math.cos(rad + Math.PI / 2), y: cy - 3.5 * Math.sin(rad + Math.PI / 2) };
       var rgt = { x: cx + 3.5 * Math.cos(rad - Math.PI / 2), y: cy - 3.5 * Math.sin(rad - Math.PI / 2) };
-      var hex = mdd.healthStatus === 'breach' ? '#DC2626' : (mdd.healthStatus === 'warning' ? '#D97706' : '#00A19C');
-      var txtHex = mdd.healthStatus === 'breach' ? '#DC2626' : (mdd.healthStatus === 'warning' ? '#D97706' : '#0F172A');
+      var hex = healthStatus === 'breach' ? '#DC2626' : (healthStatus === 'warning' ? '#D97706' : '#00A19C');
+      var txtHex = healthStatus === 'breach' ? '#DC2626' : (healthStatus === 'warning' ? '#D97706' : '#0F172A');
       var t75 = polar(cx, cy, r, 75, 120), t75o = polar(cx, cy, r + 6, 75, 120);
       var t100 = polar(cx, cy, r, 100, 120), t100o = polar(cx, cy, r + 6, 100, 120);
 
-      return '<svg viewBox="0 0 180 112" style="width:166px;height:102px;display:block;margin:2px auto 0;overflow:visible;">' +
+      return '<svg viewBox="0 0 180 112" style="width:178px;height:108px;display:block;margin:0 auto;overflow:visible;">' +
         '<path d="' + arcPath(cx, cy, r, 0, 75) + '" fill="none" stroke="#00A19C" stroke-width="10"/>' +
         '<path d="' + arcPath(cx, cy, r, 75, 100) + '" fill="none" stroke="#F59E0B" stroke-width="10"/>' +
         '<path d="' + arcPath(cx, cy, r, 100, 120) + '" fill="none" stroke="#DC2626" stroke-width="10"/>' +
@@ -594,7 +610,7 @@ export function buildInteractiveHtmlDocument(
         '<text x="' + (t100o.x + 4).toFixed(1) + '" y="' + (t100o.y + 1).toFixed(1) + '" text-anchor="start" font-size="9" font-weight="700" fill="#DC2626">100%</text>' +
         '<polygon points="' + lft.x.toFixed(1) + ',' + lft.y.toFixed(1) + ' ' + rgt.x.toFixed(1) + ',' + rgt.y.toFixed(1) + ' ' + tip.x.toFixed(1) + ',' + tip.y.toFixed(1) + '" fill="' + hex + '"/>' +
         '<circle cx="' + cx + '" cy="' + cy + '" r="5" fill="#FFFFFF" stroke="' + hex + '" stroke-width="2.5"/>' +
-        '<text x="' + cx + '" y="99" text-anchor="middle" font-size="16" font-weight="700" fill="' + txtHex + '">' + mdd.utilizationPct.toFixed(1) + '% <tspan font-size="11" font-weight="500" fill="#64748B">/ ' + esc(fmtCur(mdd.mddLimit, true)) + '</tspan></text>' +
+        '<text x="' + cx + '" y="99" text-anchor="middle" font-size="16" font-weight="700" fill="' + txtHex + '">' + utilizationPct.toFixed(1) + '% <tspan font-size="11" font-weight="500" fill="#64748B">/ ' + esc(fmtCur(limitAmount, true)) + '</tspan></text>' +
       '</svg>';
     }
 
@@ -607,7 +623,7 @@ export function buildInteractiveHtmlDocument(
       document.getElementById('chart-scope-label').textContent = state.selectedEntity || 'PETRONAS Group';
       document.getElementById('dd-axis-title').textContent = 'Drawdown (' + (state.drawdownUnit === 'pct' ? '%' : 'Value') + ')';
       document.getElementById('dd-limit-legend').textContent =
-        (state.drawdownUnit === 'abs' && mddLimit > 0) ? ('-- Limit (-' + fmtCur(mddLimit, true) + ')') : '';
+        (state.drawdownUnit === 'abs' && mddLimit > 0) ? ('-- ' + limitFullName(state.selectedEntity) + ' (-' + fmtCur(mddLimit, true) + ')') : '';
 
       var ddSubEl = document.getElementById('chart-mdd-sub');
       if (!series.length) {
@@ -968,10 +984,15 @@ export function buildInteractiveHtmlDocument(
       var entities = computeEntities(state.statusFilter);
       var sumLimits = entities.reduce(function (acc, item) { return acc + item.mddLimit; }, 0);
       var gerlUsd = gerlUsdVal();
-      var groupLimit = DATA.groupLimitMode === 'sum' ? sumLimits : (DATA.groupLimitMode === 'custom' ? DATA.customGroupLimit : gerlUsd);
+      var groupLimit = DATA.groupLimitMode === 'custom' ? DATA.customGroupLimit : sumLimits;
       var activeSeries = computeSeries(state.selectedEntity, state.statusFilter);
       var activeLimit = state.selectedEntity ? getEntityLimit(state.selectedEntity) : groupLimit;
       var mddMetrics = computeMdd(activeSeries, activeLimit);
+      var gerlUtilPct = gerlUsd > 0 ? (activeLimit / gerlUsd) * 100 : 0;
+      var gerlHeadroom = gerlUsd - activeLimit;
+      var gerlStatus = healthStatus(gerlUtilPct);
+      var activeLimName = limitName(state.selectedEntity);
+      var activeLimFullName = limitFullName(state.selectedEntity);
 
       var latest = activeSeries.length ? activeSeries[activeSeries.length - 1] : null;
       var prev = activeSeries.length > 1 ? activeSeries[activeSeries.length - 2] : null;
@@ -1002,7 +1023,7 @@ export function buildInteractiveHtmlDocument(
         b.classList.toggle('active', b.getAttribute('data-unit') === state.drawdownUnit);
       });
 
-      // KPI Strip
+      // KPI Strip (3 cards)
       var chgPos = (latest ? latest.dailyChange : 0) >= 0;
       var rVal = latest ? latest.realized : 0;
       var uVal = latest ? latest.unrealized : 0;
@@ -1010,6 +1031,8 @@ export function buildInteractiveHtmlDocument(
       var rPct = ruSum > 0 ? Math.min(100, Math.max(0, (Math.abs(rVal) / ruSum) * 100)) : 0;
       var hLabel = mddMetrics.healthStatus === 'breach' ? 'Breached' : (mddMetrics.healthStatus === 'warning' ? 'Watch' : 'Within Limit');
       var hClass = mddMetrics.healthStatus === 'breach' ? 'text-neg' : (mddMetrics.healthStatus === 'warning' ? 'text-warn' : 'text-pos-deep');
+      var gLabel = gerlStatus === 'breach' ? 'Breached' : (gerlStatus === 'warning' ? 'Watch' : 'Within Limit');
+      var gClass = gerlStatus === 'breach' ? 'text-neg' : (gerlStatus === 'warning' ? 'text-warn' : 'text-pos-deep');
 
       document.getElementById('kpi-strip').innerHTML =
         '<div class="card kpi-card">' +
@@ -1039,12 +1062,33 @@ export function buildInteractiveHtmlDocument(
             '<div class="kpi-val tabnum text-neg">' + esc(fmtCur(mddMetrics.maxDrawdownAmount, false)) + '</div>' +
           '</div>' +
           '<div class="kpi-sub tabnum" style="color:#64748B;">Peak <strong style="color:#334155;">' + esc(mddMetrics.mddPeakDateLabel) + '</strong> → MDD <strong class="text-neg">' + esc(mddMetrics.maxDrawdownDateLabel) + '</strong></div>' +
+        '</div>';
+
+      // Dual Speedometers Strip
+      var gerlMyrAmt = (typeof DATA.gerlMyr === 'number' && DATA.gerlMyr > 0) ? DATA.gerlMyr : 17220000000;
+      document.getElementById('gauge-strip').innerHTML =
+        '<div class="card gauge-card">' +
+          '<div class="kpi-head" style="padding-bottom:8px;border-bottom:1px solid #F1F5F9;"><span class="kpi-title">' + esc(activeLimName) + ' Utilization</span><span style="font-weight:600;" class="' + hClass + '">' + esc(hLabel) + '</span></div>' +
+          '<div class="gauge-body">' +
+            '<div style="flex-shrink:0;">' + renderSpeedometerSvg(mddMetrics.utilizationPct, mddMetrics.healthStatus, mddMetrics.mddLimit) + '</div>' +
+            '<div class="gauge-stats tabnum">' +
+              '<div class="gauge-stat-row"><span style="color:#64748B;">Observed MDD</span><strong class="text-neg">' + esc(fmtCur(mddMetrics.maxDrawdownAmount, true)) + '</strong></div>' +
+              '<div class="gauge-stat-row"><span style="color:#64748B;">' + esc(state.selectedEntity ? activeLimFullName : 'Group MDD Limit') + '</span><strong>' + esc(fmtCur(mddMetrics.mddLimit, true)) + '</strong></div>' +
+              '<div class="gauge-stat-row" style="padding-top:8px;border-top:1px solid #F1F5F9;"><span style="color:#64748B;">Legroom</span><strong class="' + (mddMetrics.remainingLegroom < 0 ? 'text-neg' : 'text-pos-deep') + '">' + esc(fmtCur(mddMetrics.remainingLegroom, true)) + '</strong></div>' +
+            '</div>' +
+          '</div>' +
         '</div>' +
 
-        '<div class="card kpi-card" style="padding-top:14px;padding-bottom:14px;">' +
-          '<div class="kpi-head"><span class="kpi-title">' + esc(!state.selectedEntity && DATA.groupLimitMode === 'gerl' ? 'GERL Utilization' : 'MDD Utilization') + '</span><span style="font-weight:600;" class="' + hClass + '">' + esc(hLabel) + '</span></div>' +
-          renderSpeedometerSvg(mddMetrics) +
-          '<div class="kpi-head tabnum" style="margin-top:4px;font-size:11px;"><span>Legroom: <strong class="' + (mddMetrics.remainingLegroom < 0 ? 'text-neg' : 'text-slate') + '">' + esc(fmtCur(mddMetrics.remainingLegroom, true)) + '</strong></span><span>Peak ' + esc(fmtCur(mddMetrics.mddPeakValue, true)) + '</span></div>' +
+        '<div class="card gauge-card">' +
+          '<div class="kpi-head" style="padding-bottom:8px;border-bottom:1px solid #F1F5F9;"><span class="kpi-title">' + esc(state.selectedEntity ? activeLimFullName + ' vs GERL' : 'MDD Limits vs GERL') + '</span><span style="font-weight:600;" class="' + gClass + '">' + esc(gLabel) + '</span></div>' +
+          '<div class="gauge-body">' +
+            '<div style="flex-shrink:0;">' + renderSpeedometerSvg(gerlUtilPct, gerlStatus, gerlUsd) + '</div>' +
+            '<div class="gauge-stats tabnum">' +
+              '<div class="gauge-stat-row"><span style="color:#64748B;">' + esc(state.selectedEntity ? activeLimFullName : 'Total MDD Limits') + '</span><strong>' + esc(fmtCur(activeLimit, true)) + '</strong></div>' +
+              '<div class="gauge-stat-row"><span style="color:#64748B;">GERL (RM ' + (gerlMyrAmt / 1e9).toFixed(2) + 'B)</span><strong class="text-pos-deep">' + esc(fmtCur(gerlUsd, true)) + '</strong></div>' +
+              '<div class="gauge-stat-row" style="padding-top:8px;border-top:1px solid #F1F5F9;"><span style="color:#64748B;">GERL Headroom</span><strong class="' + (gerlHeadroom < 0 ? 'text-neg' : 'text-slate') + '">' + esc(fmtCur(gerlHeadroom, true)) + '</strong></div>' +
+            '</div>' +
+          '</div>' +
         '</div>';
 
       // Remarks Banner
@@ -1121,7 +1165,7 @@ export function buildInteractiveHtmlDocument(
           '<p class="ent-pnl tabnum">' + esc(fmtCur(item.latestPnl, true)) + '</p>' +
           '<div class="ent-delta tabnum" style="color:' + dCol + ';">' + esc(fmtSignedCur(item.dailyChange, true)) + ' <span style="font-size:11px;opacity:0.8;">(' + esc(fmtPct(item.dailyChangePct)) + ')</span></div>' +
           '<div class="ent-foot">' +
-            '<div class="ent-mdd-row tabnum"><span>MDD (' + esc(fmtCur(item.mddLimit, true)) + ')</span><strong style="color:' + uCol + ';">' + item.mddUtilizationPct.toFixed(1) + '%</strong></div>' +
+            '<div class="ent-mdd-row tabnum"><span>' + esc(limitName(item.entity)) + ' (' + esc(fmtCur(item.mddLimit, true)) + ')</span><strong style="color:' + uCol + ';">' + item.mddUtilizationPct.toFixed(1) + '%</strong></div>' +
             '<div class="ent-bar-track"><div class="ent-bar-fill" style="width:' + Math.min(100, Math.max(0, item.mddUtilizationPct)).toFixed(1) + '%;background:' + barHex + ';"></div></div>' +
           '</div>' +
         '</button>';

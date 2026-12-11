@@ -53,6 +53,9 @@ import {
   formatSignedPercent,
   gerlMyrToUsd,
   getDefaultEntityLimit,
+  getEntityLimitFullName,
+  getEntityLimitName,
+  getLimitHealthStatus,
 } from './utils/pnlCalculations';
 import {
   parseEodDate,
@@ -76,7 +79,7 @@ import { MddSpeedometer } from './components/MddSpeedometer';
 type ActiveTab = 'dashboard' | 'pll-deep-dive' | 'data-input';
 
 const STORAGE_LIMITS_KEY = 'great_entity_mdd_limits_v3';
-const STORAGE_GROUP_MODE_KEY = 'great_group_limit_mode_v2';
+const STORAGE_GROUP_MODE_KEY = 'great_group_limit_mode_v3';
 const STORAGE_GROUP_CUSTOM_KEY = 'great_custom_group_limit_v2';
 const STORAGE_GERL_MYR_KEY = 'great_gerl_myr_v1';
 const STORAGE_CUSTOM_REMARKS_KEY = 'great_custom_remarks_v1';
@@ -171,11 +174,11 @@ export default function App() {
   const [groupLimitMode, setGroupLimitMode] = useState<GroupLimitMode>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_GROUP_MODE_KEY);
-      if (saved === 'gerl' || saved === 'custom' || saved === 'sum') return saved;
+      if (saved === 'custom' || saved === 'sum') return saved;
     } catch {
       // ignore
     }
-    return 'gerl';
+    return 'sum';
   });
 
   const [customGroupLimit, setCustomGroupLimit] = useState<number>(() => {
@@ -299,11 +302,7 @@ export default function App() {
   );
 
   const groupEffectiveLimit =
-    groupLimitMode === 'gerl'
-      ? gerlUsd
-      : groupLimitMode === 'sum'
-        ? sumOfEntityLimits
-        : customGroupLimit;
+    groupLimitMode === 'custom' ? customGroupLimit : sumOfEntityLimits;
 
   const activeSeries = useMemo(
     () => computeDailySeries(records, selectedEntity, statusFilter),
@@ -326,6 +325,17 @@ export default function App() {
     () => computeMddUtilization(activeSeries, activeScopeMddLimit),
     [activeSeries, activeScopeMddLimit]
   );
+
+  const gerlUtilizationPct = useMemo(
+    () => (gerlUsd > 0 ? (activeScopeMddLimit / gerlUsd) * 100 : 0),
+    [activeScopeMddLimit, gerlUsd]
+  );
+  const gerlHeadroom = gerlUsd - activeScopeMddLimit;
+  const gerlHealthStatus = getLimitHealthStatus(gerlUtilizationPct);
+  const activeLimitName = selectedEntity ? getEntityLimitName(selectedEntity) : 'MDD';
+  const activeLimitFullName = selectedEntity
+    ? getEntityLimitFullName(selectedEntity)
+    : 'MDD Limit';
 
   const latestActive =
     activeSeries.length > 0 ? activeSeries[activeSeries.length - 1] : null;
@@ -399,7 +409,7 @@ export default function App() {
 
   const handleResetLimits = () => {
     setEntityLimits({ ...DEFAULT_ENTITY_MDD_LIMITS });
-    setGroupLimitMode('gerl');
+    setGroupLimitMode('sum');
     setGerlMyr(DEFAULT_GERL_MYR);
     setCustomGroupLimit(2_713_520_000);
   };
@@ -464,8 +474,11 @@ export default function App() {
         movementRemarkIsPositive: (mover?.dailyChange ?? 0) >= 0,
         customMovementRemark: activeCustomRemark,
         gerlLabel: `RM ${(gerlMyr / 1_000_000_000).toFixed(2)}B`,
+        gerlUsd,
+        gerlUtilizationPct,
+        gerlHeadroom,
+        gerlHealthStatus,
         entityLimitsVsGerlLabel: `Entity Limits: ${formatCurrency(sumOfEntityLimits, true, currency, fxRates)} / GERL ${formatCurrency(gerlUsd, true, currency, fxRates)} (${entityLimitsVsGerlPct.toFixed(1)}%)`,
-        isGerlScope: groupLimitMode === 'gerl',
         entitySummaries,
         series: activeSeries,
         spotPriceSummaries,
@@ -824,6 +837,20 @@ export default function App() {
         ? 'text-amber-600'
         : 'text-[#007A76]';
 
+  const gerlHealthLabel =
+    gerlHealthStatus === 'breach'
+      ? 'Breached'
+      : gerlHealthStatus === 'warning'
+        ? 'Watch'
+        : 'Within Limit';
+
+  const gerlHealthColorText =
+    gerlHealthStatus === 'breach'
+      ? 'text-red-600'
+      : gerlHealthStatus === 'warning'
+        ? 'text-amber-600'
+        : 'text-[#007A76]';
+
   return (
     <MotionConfig reducedMotion="user">
       <div className="flex h-screen bg-slate-100 text-slate-900 overflow-hidden relative">
@@ -1121,18 +1148,18 @@ export default function App() {
                           </div>
                           <div className="flex flex-wrap items-center gap-2">
                             <div className="inline-flex items-center p-0.5 bg-slate-100 rounded-lg border border-slate-200/80">
-                              {(['gerl', 'sum', 'custom'] as GroupLimitMode[]).map((m) => (
+                              {(['sum', 'custom'] as GroupLimitMode[]).map((m) => (
                                 <button
                                   key={m}
                                   type="button"
                                   onClick={() => setGroupLimitMode(m)}
                                   className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-all cursor-pointer ${
-                                    groupLimitMode === m
+                                    (m === 'sum' ? groupLimitMode !== 'custom' : groupLimitMode === 'custom')
                                       ? 'bg-white text-slate-900 shadow-xs'
                                       : 'text-slate-500 hover:text-slate-800'
                                   }`}
                                 >
-                                  {m === 'gerl' ? 'GERL' : m === 'sum' ? 'Sum' : 'Custom'}
+                                  {m === 'sum' ? 'Sum of Entities' : 'Custom Group'}
                                 </button>
                               ))}
                             </div>
@@ -1158,6 +1185,7 @@ export default function App() {
                             const val =
                               entityLimits[item.entity] ??
                               getDefaultEntityLimit(item.entity);
+                            const isPetco = item.entity.toUpperCase() === 'PETCO';
                             return (
                               <div
                                 key={item.entity}
@@ -1167,7 +1195,14 @@ export default function App() {
                                   htmlFor={`inline-limit-${item.entity}`}
                                   className="flex items-center justify-between text-xs font-bold text-slate-800 mb-1.5"
                                 >
-                                  <span>{item.entity}</span>
+                                  <span>
+                                    {item.entity}
+                                    {isPetco && (
+                                      <span className="ml-1 text-[10px] font-semibold text-slate-500">
+                                        (Max Loss)
+                                      </span>
+                                    )}
+                                  </span>
                                   <span className="text-[11px] font-medium text-slate-500 tabular-nums">
                                     ${(val / 1_000_000).toFixed(2)}M
                                   </span>
@@ -1192,50 +1227,41 @@ export default function App() {
 
                           <div className="bg-[#E6F6F5]/60 border border-[#00A19C]/30 rounded-xl p-3">
                             <label
-                              htmlFor="inline-limit-group"
+                              htmlFor="inline-limit-gerl"
                               className="flex items-center justify-between text-xs font-bold text-[#004E4B] mb-1.5"
                             >
-                              <span>{groupLimitMode === 'gerl' ? 'GERL (MYR)' : 'GROUP'}</span>
+                              <span>GERL (MYR)</span>
                               <span className="text-[11px] font-medium tabular-nums">
-                                {groupLimitMode === 'gerl'
-                                  ? `RM ${(gerlMyr / 1_000_000_000).toFixed(2)}B`
-                                  : groupLimitMode === 'sum'
-                                    ? 'Sum'
-                                    : 'Custom'}
+                                RM {(gerlMyr / 1_000_000_000).toFixed(2)}B
                               </span>
                             </label>
-                            {groupLimitMode === 'gerl' ? (
+                            <input
+                              id="inline-limit-gerl"
+                              type="number"
+                              min={0}
+                              step={10000000}
+                              value={gerlMyr}
+                              onChange={(e) =>
+                                setGerlMyr(
+                                  Math.max(0, Number(e.target.value) || 0)
+                                )
+                              }
+                              className="w-full px-2.5 py-1.5 text-xs font-semibold text-right tabular-nums bg-white border border-[#00A19C]/50 rounded-lg focus:outline-none focus:border-[#00A19C]"
+                            />
+                            {groupLimitMode === 'custom' && (
                               <input
-                                id="inline-limit-group"
-                                type="number"
-                                min={0}
-                                step={10000000}
-                                value={gerlMyr}
-                                onChange={(e) =>
-                                  setGerlMyr(
-                                    Math.max(0, Number(e.target.value) || 0)
-                                  )
-                                }
-                                className="w-full px-2.5 py-1.5 text-xs font-semibold text-right tabular-nums bg-white border border-[#00A19C]/50 rounded-lg focus:outline-none focus:border-[#00A19C]"
-                              />
-                            ) : groupLimitMode === 'custom' ? (
-                              <input
-                                id="inline-limit-group"
                                 type="number"
                                 min={0}
                                 step={1000000}
+                                aria-label="Custom Group MDD Limit (USD)"
                                 value={customGroupLimit}
                                 onChange={(e) =>
                                   setCustomGroupLimit(
                                     Math.max(0, Number(e.target.value) || 0)
                                   )
                                 }
-                                className="w-full px-2.5 py-1.5 text-xs font-semibold text-right tabular-nums bg-white border border-[#00A19C]/50 rounded-lg focus:outline-none focus:border-[#00A19C]"
+                                className="mt-1.5 w-full px-2.5 py-1 text-[11px] font-semibold text-right tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#00A19C]"
                               />
-                            ) : (
-                              <div className="px-2.5 py-1.5 text-xs font-bold text-right text-[#004E4B] bg-white/80 border border-[#00A19C]/20 rounded-lg tabular-nums">
-                                {formatCurrency(groupEffectiveLimit, true, currency, fxRates)}
-                              </div>
                             )}
                           </div>
                         </div>
@@ -1243,8 +1269,8 @@ export default function App() {
                     )}
                   </AnimatePresence>
 
-                  {/* 1. Top 4-Card KPI Strip */}
-                  <section className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+                  {/* 1. Top 3-Card KPI Strip */}
+                  <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
                     {/* Card 1: Consolidated / Selected Entity P&L */}
                     <div className="bg-white border border-slate-200 rounded-2xl shadow-sm p-5 flex flex-col justify-between">
                       <AnimatePresence mode="wait">
@@ -1426,82 +1452,221 @@ export default function App() {
                         </motion.div>
                       </AnimatePresence>
                     </div>
+                  </section>
 
-                    {/* Card 4: Group / Entity MDD Limit Utilization Speedometer */}
-                    <div className="bg-white border border-slate-200 rounded-2xl shadow-sm px-5 py-4 flex flex-col justify-between">
+                  {/* 1a-ii. Dual Risk Speedometers: MDD Utilization & Limit vs GERL */}
+                  <section
+                    aria-label="Risk Limit Speedometers"
+                    className="grid grid-cols-1 md:grid-cols-2 gap-4"
+                  >
+                    {/* Speedometer 1: Observed MDD vs MDD / Max Loss Limit */}
+                    <div className="bg-white border border-slate-200 rounded-2xl shadow-sm px-5 py-4">
                       <AnimatePresence mode="wait">
                         <motion.div
-                          key={`kpi-limit-${selectedEntity ?? 'GROUP'}`}
+                          key={`gauge-mdd-${selectedEntity ?? 'GROUP'}`}
                           initial={{ opacity: 0, y: 6 }}
                           animate={{ opacity: 1, y: 0 }}
                           exit={{ opacity: 0, y: -6 }}
                           transition={{ duration: 0.18 }}
                         >
-                          <div className="flex items-center justify-between text-xs">
+                          <div className="flex items-center justify-between text-xs pb-2 border-b border-slate-100">
                             <div className="flex items-center gap-1.5">
-                              <span className="font-semibold text-slate-700">
-                                {!selectedEntity && groupLimitMode === 'gerl'
-                                  ? 'GERL Utilization'
-                                  : 'MDD Utilization'}
+                              <span className="font-semibold text-slate-800">
+                                {activeLimitName} Utilization
                               </span>
                               <InfoTip
-                                align="right"
-                                text={
-                                  !selectedEntity && groupLimitMode === 'gerl'
-                                    ? `Observed Group Max Drawdown divided by GERL (MYR ${(gerlMyr / 1_000_000_000).toFixed(2)} Bil = ${formatCurrency(
-                                        gerlUsd,
-                                        true,
-                                        currency,
-                                        fxRates
-                                      )}). Warning at 75%, breach at 100%.`
-                                    : `Observed Max Drawdown divided by the configured MDD limit (${formatCurrency(
-                                        activeMddMetrics.mddLimit,
-                                        false,
-                                        currency,
-                                        fxRates
-                                      )}). Warning at 75%, breach at 100%.`
-                                }
+                                text={`Observed Max Drawdown divided by ${
+                                  selectedEntity
+                                    ? `${selectedEntity}'s ${activeLimitFullName}`
+                                    : 'Group MDD Limit (sum of entity limits)'
+                                } (${formatCurrency(
+                                  activeMddMetrics.mddLimit,
+                                  false,
+                                  currency,
+                                  fxRates
+                                )}). Warning at 75%, breach at 100%.`}
                               />
                             </div>
-                            <span className={`font-semibold ${healthColorText}`}>{healthLabel}</span>
+                            <div className="flex items-center gap-3">
+                              <span className={`font-semibold ${healthColorText}`}>
+                                {healthLabel}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setIsEditingLimitsInline(true)}
+                                className="font-semibold text-[#007A76] hover:underline cursor-pointer"
+                              >
+                                Edit
+                              </button>
+                            </div>
                           </div>
 
-                          <MddSpeedometer
-                            utilizationPct={activeMddMetrics.utilizationPct}
-                            healthStatus={activeMddMetrics.healthStatus}
-                            limitLabel={formatCurrency(
-                              activeMddMetrics.mddLimit,
-                              true,
-                              currency,
-                              fxRates
-                            )}
-                          />
-
-                          <div className="mt-1.5 flex items-center justify-between text-[11px] tabular-nums text-slate-500">
-                            <span>
-                              Legroom:{' '}
-                              <strong
-                                className={
-                                  activeMddMetrics.remainingLegroom < 0
-                                    ? 'text-red-600'
-                                    : 'text-slate-700'
-                                }
-                              >
-                                {formatCurrency(
-                                  activeMddMetrics.remainingLegroom,
+                          <div className="mt-2 flex flex-col sm:flex-row sm:items-center gap-4">
+                            <div className="sm:w-[215px] shrink-0">
+                              <MddSpeedometer
+                                utilizationPct={activeMddMetrics.utilizationPct}
+                                healthStatus={activeMddMetrics.healthStatus}
+                                limitLabel={formatCurrency(
+                                  activeMddMetrics.mddLimit,
                                   true,
                                   currency,
                                   fxRates
                                 )}
-                              </strong>
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => setIsEditingLimitsInline(true)}
-                              className="font-semibold text-[#007A76] hover:underline cursor-pointer"
-                            >
-                              Edit
-                            </button>
+                              />
+                            </div>
+
+                            <div className="flex-1 min-w-0 space-y-2.5 text-xs tabular-nums sm:border-l sm:border-slate-100 sm:pl-4">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-slate-500">Observed MDD</span>
+                                <span className="font-bold text-red-600">
+                                  {formatCurrency(
+                                    activeMddMetrics.maxDrawdownAmount,
+                                    true,
+                                    currency,
+                                    fxRates
+                                  )}
+                                </span>
+                              </div>
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-slate-500">
+                                  {selectedEntity ? activeLimitFullName : 'Group MDD Limit'}
+                                </span>
+                                <span className="font-bold text-slate-900">
+                                  {formatCurrency(
+                                    activeMddMetrics.mddLimit,
+                                    true,
+                                    currency,
+                                    fxRates
+                                  )}
+                                </span>
+                              </div>
+                              <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                                <span className="text-slate-500">Legroom</span>
+                                <span
+                                  className={`font-bold ${
+                                    activeMddMetrics.remainingLegroom < 0
+                                      ? 'text-red-600'
+                                      : 'text-[#007A76]'
+                                  }`}
+                                >
+                                  {formatCurrency(
+                                    activeMddMetrics.remainingLegroom,
+                                    true,
+                                    currency,
+                                    fxRates
+                                  )}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        </motion.div>
+                      </AnimatePresence>
+                    </div>
+
+                    {/* Speedometer 2: MDD / Max Loss Limit vs GERL */}
+                    <div className="bg-white border border-slate-200 rounded-2xl shadow-sm px-5 py-4">
+                      <AnimatePresence mode="wait">
+                        <motion.div
+                          key={`gauge-gerl-${selectedEntity ?? 'GROUP'}`}
+                          initial={{ opacity: 0, y: 6 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0, y: -6 }}
+                          transition={{ duration: 0.18 }}
+                        >
+                          <div className="flex items-center justify-between text-xs pb-2 border-b border-slate-100">
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-semibold text-slate-800">
+                                {selectedEntity
+                                  ? `${activeLimitFullName} vs GERL`
+                                  : 'MDD Limits vs GERL'}
+                              </span>
+                              <InfoTip
+                                align="right"
+                                text={`${
+                                  selectedEntity
+                                    ? `${selectedEntity} ${activeLimitFullName}`
+                                    : 'Sum of Entity MDD / Max Loss Limits'
+                                } (${formatCurrency(
+                                  activeScopeMddLimit,
+                                  true,
+                                  currency,
+                                  fxRates
+                                )}) divided by GERL (MYR ${(gerlMyr / 1_000_000_000).toFixed(2)} Bil = ${formatCurrency(
+                                  gerlUsd,
+                                  true,
+                                  currency,
+                                  fxRates
+                                )}). Warning at 75%, breach at 100%.`}
+                              />
+                            </div>
+                            <div className="flex items-center gap-3">
+                              <span className={`font-semibold ${gerlHealthColorText}`}>
+                                {gerlHealthLabel}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setIsEditingLimitsInline(true)}
+                                className="font-semibold text-[#007A76] hover:underline cursor-pointer"
+                              >
+                                Edit
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="mt-2 flex flex-col sm:flex-row sm:items-center gap-4">
+                            <div className="sm:w-[215px] shrink-0">
+                              <MddSpeedometer
+                                utilizationPct={gerlUtilizationPct}
+                                healthStatus={gerlHealthStatus}
+                                limitLabel={formatCurrency(
+                                  gerlUsd,
+                                  true,
+                                  currency,
+                                  fxRates
+                                )}
+                              />
+                            </div>
+
+                            <div className="flex-1 min-w-0 space-y-2.5 text-xs tabular-nums sm:border-l sm:border-slate-100 sm:pl-4">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-slate-500">
+                                  {selectedEntity ? activeLimitFullName : 'Total MDD Limits'}
+                                </span>
+                                <span className="font-bold text-slate-900">
+                                  {formatCurrency(
+                                    activeScopeMddLimit,
+                                    true,
+                                    currency,
+                                    fxRates
+                                  )}
+                                </span>
+                              </div>
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-slate-500">
+                                  GERL (RM {(gerlMyr / 1_000_000_000).toFixed(2)}B)
+                                </span>
+                                <span className="font-bold text-[#007A76]">
+                                  {formatCurrency(gerlUsd, true, currency, fxRates)}
+                                </span>
+                              </div>
+                              <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                                <span className="text-slate-500">GERL Headroom</span>
+                                <span
+                                  className={`font-bold ${
+                                    gerlHeadroom < 0
+                                      ? 'text-red-600'
+                                      : 'text-slate-700'
+                                  }`}
+                                >
+                                  {formatCurrency(
+                                    gerlHeadroom,
+                                    true,
+                                    currency,
+                                    fxRates
+                                  )}
+                                </span>
+                              </div>
+                            </div>
                           </div>
                         </motion.div>
                       </AnimatePresence>
@@ -1821,7 +1986,7 @@ export default function App() {
                                     isSelected ? 'text-slate-400' : 'text-slate-500'
                                   }`}
                                 >
-                                  MDD ({formatCurrency(item.mddLimit, true, currency, fxRates)})
+                                  {getEntityLimitName(item.entity)} ({formatCurrency(item.mddLimit, true, currency, fxRates)})
                                 </span>
                                 <span className={`font-bold shrink-0 ${utilTextClass}`}>
                                   {item.mddUtilizationPct.toFixed(1)}%
@@ -1854,6 +2019,7 @@ export default function App() {
                     series={activeSeries}
                     scopeLabel={scopeTitle}
                     mddLimit={activeScopeMddLimit}
+                    limitLabelPrefix={activeLimitFullName}
                     statusFilter={statusFilter}
                     onStatusFilterChange={setStatusFilter}
                     currency={currency}

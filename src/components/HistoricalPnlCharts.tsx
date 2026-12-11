@@ -14,6 +14,7 @@ interface HistoricalPnlChartsProps {
   series: DailySeriesPoint[];
   scopeLabel: string;
   mddLimit: number;
+  limitLabelPrefix?: string;
   statusFilter: StatusFilter;
   onStatusFilterChange: (next: StatusFilter) => void;
   currency: CurrencyCode;
@@ -34,6 +35,7 @@ export const HistoricalPnlCharts: React.FC<HistoricalPnlChartsProps> = ({
   series,
   scopeLabel,
   mddLimit,
+  limitLabelPrefix = 'MDD Limit',
   statusFilter,
   onStatusFilterChange,
   currency,
@@ -566,7 +568,7 @@ export const HistoricalPnlCharts: React.FC<HistoricalPnlChartsProps> = ({
             {drawdownUnit === 'abs' && mddLimit > 0 && (
               <span className="inline-flex items-center gap-1.5 text-[11px] text-amber-700 font-medium tabular-nums">
                 <span className="w-3 h-0.5 border-t border-dashed border-amber-600 inline-block" />
-                Limit (-{formatCurrency(mddLimit, true, currency, fxRates)})
+                {limitLabelPrefix} (-{formatCurrency(mddLimit, true, currency, fxRates)})
               </span>
             )}
           </div>

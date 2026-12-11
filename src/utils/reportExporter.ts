@@ -4,6 +4,7 @@ import {
   DailySeriesPoint,
   EntitySummary,
   FxRates,
+  LimitHealthStatus,
   MddUtilizationMetrics,
   SpotPriceSummary,
   StatusFilter,
@@ -33,6 +34,10 @@ export interface DashboardReportInput {
   movementRemarkIsPositive: boolean;
   customMovementRemark?: string | null;
   gerlLabel?: string;
+  gerlUsd: number;
+  gerlUtilizationPct: number;
+  gerlHeadroom: number;
+  gerlHealthStatus: LimitHealthStatus;
   entityLimitsVsGerlLabel?: string;
   isGerlScope?: boolean;
   entitySummaries: EntitySummary[];
@@ -91,12 +96,23 @@ function buildReportSvg(input: DashboardReportInput): string {
     movementRemarkIsPositive,
     customMovementRemark,
     gerlLabel,
+    gerlUsd,
+    gerlUtilizationPct,
+    gerlHeadroom,
+    gerlHealthStatus,
     entityLimitsVsGerlLabel,
-    isGerlScope,
     entitySummaries,
     series,
     spotPriceSummaries,
   } = input;
+
+  const limitNameFor = (ent: string | null | undefined) =>
+    ent?.toUpperCase() === 'PETCO' ? 'Max Loss' : 'MDD';
+  const limitFullNameFor = (ent: string | null | undefined) =>
+    ent?.toUpperCase() === 'PETCO' ? 'Max Loss Limit' : 'MDD Limit';
+
+  const activeLimitName = selectedEntity ? limitNameFor(selectedEntity) : 'MDD';
+  const activeLimitFullName = selectedEntity ? limitFullNameFor(selectedEntity) : 'MDD Limit';
 
   const fmt = (val: number, compact = false) =>
     formatCurrency(val, compact, currency, fxRates);
@@ -114,38 +130,36 @@ function buildReportSvg(input: DashboardReportInput): string {
   const rVal = latestActive?.realized ?? 0;
   const uVal = latestActive?.unrealized ?? 0;
   const totalSplitAbs = Math.abs(rVal) + Math.abs(uVal);
-  const rBarW = totalSplitAbs > 0 ? (Math.abs(rVal) / totalSplitAbs) * 293 : 0;
+  const rBarW = totalSplitAbs > 0 ? (Math.abs(rVal) / totalSplitAbs) * 198 : 0;
 
-  // --- Card 4: Speedometer Geometry ---
-  const gCx = 1249;
-  const gCy = 166;
-  const gR = 44;
-  const clampedNeedlePct = Math.max(0, Math.min(120, activeMddMetrics.utilizationPct));
-  const needleRad = Math.PI * (1 - clampedNeedlePct / 120);
-  const needleTip = {
-    x: gCx + (gR - 7) * Math.cos(needleRad),
-    y: gCy - (gR - 7) * Math.sin(needleRad),
+  const buildNeedle = (cx: number, cy: number, r: number, pct: number) => {
+    const clamped = Math.max(0, Math.min(120, pct));
+    const rad = Math.PI * (1 - clamped / 120);
+    return {
+      tip: { x: cx + (r - 7) * Math.cos(rad), y: cy - (r - 7) * Math.sin(rad) },
+      left: { x: cx + 2.8 * Math.cos(rad + Math.PI / 2), y: cy - 2.8 * Math.sin(rad + Math.PI / 2) },
+      right: { x: cx + 2.8 * Math.cos(rad - Math.PI / 2), y: cy - 2.8 * Math.sin(rad - Math.PI / 2) },
+    };
   };
-  const needleLeft = {
-    x: gCx + 3 * Math.cos(needleRad + Math.PI / 2),
-    y: gCy - 3 * Math.sin(needleRad + Math.PI / 2),
-  };
-  const needleRight = {
-    x: gCx + 3 * Math.cos(needleRad - Math.PI / 2),
-    y: gCy - 3 * Math.sin(needleRad - Math.PI / 2),
-  };
-  const healthLabel =
-    activeMddMetrics.healthStatus === 'breach'
-      ? 'Breached'
-      : activeMddMetrics.healthStatus === 'warning'
-        ? 'Watch'
-        : 'Within Limit';
-  const healthHex =
-    activeMddMetrics.healthStatus === 'breach'
-      ? '#DC2626'
-      : activeMddMetrics.healthStatus === 'warning'
-        ? '#D97706'
-        : '#007A76';
+
+  const statusMeta = (st: LimitHealthStatus) => ({
+    label: st === 'breach' ? 'Breached' : st === 'warning' ? 'Watch' : 'Within Limit',
+    hex: st === 'breach' ? '#DC2626' : st === 'warning' ? '#D97706' : '#007A76',
+  });
+
+  // --- Card 4: MDD Utilization Speedometer ---
+  const g1Cx = 961;
+  const g1Cy = 161;
+  const g1R = 41;
+  const n1 = buildNeedle(g1Cx, g1Cy, g1R, activeMddMetrics.utilizationPct);
+  const h1 = statusMeta(activeMddMetrics.healthStatus);
+
+  // --- Card 5: MDD Limit vs GERL Speedometer ---
+  const g2Cx = 1268;
+  const g2Cy = 161;
+  const g2R = 41;
+  const n2 = buildNeedle(g2Cx, g2Cy, g2R, gerlUtilizationPct);
+  const h2 = statusMeta(gerlHealthStatus);
 
   // --- Entities Row (y = 298..396) ---
   const visibleEntities = entitySummaries.slice(0, 6);
@@ -194,7 +208,7 @@ function buildReportSvg(input: DashboardReportInput): string {
           <text x="${x + 12}" y="${y + 42}" font-size="14.5" font-weight="700" fill="${valFill}">${esc(fmt(item.latestPnl, true))}</text>
           <text x="${x + 12}" y="${y + 58}" font-size="10.5" font-weight="600" fill="${deltaColor}">${esc(fmtSigned(item.dailyChange, true))} (${esc(formatSignedPercent(item.dailyChangePct))})</text>
           <line x1="${x + 12}" y1="${y + 68}" x2="${x + entCardW - 12}" y2="${y + 68}" stroke="${isSel ? '#1E293B' : '#F1F5F9'}" stroke-width="1" />
-          <text x="${x + 12}" y="${y + 81}" font-size="9.5" fill="${subFill}">MDD ${esc(fmt(item.mddLimit, true))}</text>
+          <text x="${x + 12}" y="${y + 81}" font-size="9.5" fill="${subFill}">${esc(limitNameFor(item.entity))} ${esc(fmt(item.mddLimit, true))}</text>
           <text x="${x + entCardW - 12}" y="${y + 81}" text-anchor="end" font-size="10" font-weight="700" fill="${barFill}">${item.mddUtilizationPct.toFixed(1)}%</text>
           <rect x="${x + 12}" y="${y + 86}" width="${entCardW - 24}" height="4" rx="2" fill="${barBg}" />
           <rect x="${x + 12}" y="${y + 86}" width="${barFillW.toFixed(1)}" height="4" rx="2" fill="${barFill}" />
@@ -344,7 +358,7 @@ function buildReportSvg(input: DashboardReportInput): string {
         <text x="${plotLeft}" y="${ddTop - 6}" font-size="9.5" font-weight="600" fill="#64748B">Drawdown</text>
         ${
           limitY !== null
-            ? `<text x="${plotRight}" y="${ddTop - 6}" text-anchor="end" font-size="9.5" font-weight="600" fill="#B45309">MDD Limit (-${esc(fmt(activeScopeMddLimit, true))})</text>`
+            ? `<text x="${plotRight}" y="${ddTop - 6}" text-anchor="end" font-size="9.5" font-weight="600" fill="#B45309">${esc(activeLimitFullName)} (-${esc(fmt(activeScopeMddLimit, true))})</text>`
             : ''
         }
         ${ddGrid}
@@ -451,59 +465,78 @@ function buildReportSvg(input: DashboardReportInput): string {
   <text x="${W - 24}" y="29" text-anchor="end" font-size="12" font-weight="700" fill="#2EC4B6">EOD ${esc(eodLabel)} · ${esc(fxNote)}</text>
   <text x="${W - 24}" y="46" text-anchor="end" font-size="10.5" fill="#94A3B8">Generated ${esc(new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }))}</text>
 
-  <!-- Row 1: 4 KPI Cards (y = 76..208) -->
-  <!-- Card 1: Consolidated / Selected P&L -->
+  <!-- Row 1: 3 KPI Cards + 2 Speedometer Cards (y = 76..208) -->
+  <!-- Card 1: Consolidated / Selected P&L (x=24, w=258) -->
   <g>
-    <rect x="24" y="76" width="333" height="132" rx="14" fill="#FFFFFF" stroke="#E2E8F0" />
-    <text x="42" y="100" font-size="11.5" font-weight="600" fill="#475569">${esc(selectedEntity ? `${selectedEntity} P&L` : 'Consolidated P&L')}</text>
-    <text x="339" y="100" text-anchor="end" font-size="11" fill="#64748B">${esc(eodLabel)}</text>
-    <text x="42" y="138" font-size="22" font-weight="700" fill="#0F172A">${esc(latestActive ? fmt(latestActive.value) : '0.00')}</text>
-    <text x="42" y="168" font-size="12" font-weight="600" fill="${(latestActive?.dailyChange ?? 0) >= 0 ? '#00A19C' : '#DC2626'}">${latestActive ? `${esc(fmtSigned(latestActive.dailyChange, true))} (${esc(formatSignedPercent(latestActive.dailyChangePct))})` : '—'}</text>
-    <text x="42" y="186" font-size="10.5" fill="#94A3B8">${esc(prevActive ? `vs ${prevActive.dateLabel}` : 'DoD Change')}</text>
+    <rect x="24" y="76" width="258" height="132" rx="14" fill="#FFFFFF" stroke="#E2E8F0" />
+    <text x="40" y="100" font-size="11.5" font-weight="600" fill="#475569">${esc(selectedEntity ? `${selectedEntity} P&L` : 'Consolidated P&L')}</text>
+    <text x="266" y="100" text-anchor="end" font-size="11" fill="#64748B">${esc(eodLabel)}</text>
+    <text x="40" y="138" font-size="19.5" font-weight="700" fill="#0F172A">${esc(latestActive ? fmt(latestActive.value) : '0.00')}</text>
+    <text x="40" y="168" font-size="11.5" font-weight="600" fill="${(latestActive?.dailyChange ?? 0) >= 0 ? '#00A19C' : '#DC2626'}">${latestActive ? `${esc(fmtSigned(latestActive.dailyChange, true))} (${esc(formatSignedPercent(latestActive.dailyChangePct))})` : '—'}</text>
+    <text x="40" y="186" font-size="10.5" fill="#94A3B8">${esc(prevActive ? `vs ${prevActive.dateLabel}` : 'DoD Change')}</text>
   </g>
 
-  <!-- Card 2: Realized / Unrealized -->
+  <!-- Card 2: Realized / Unrealized (x=294, w=238) -->
   <g>
-    <rect x="377" y="76" width="333" height="132" rx="14" fill="#FFFFFF" stroke="#E2E8F0" />
-    <text x="395" y="100" font-size="11.5" font-weight="600" fill="#475569">Realized / Unrealized</text>
-    <text x="692" y="100" text-anchor="end" font-size="11" fill="#64748B">${entitySummaries.length} books</text>
-    <text x="395" y="124" font-size="10.5" fill="#64748B">Realized</text>
-    <text x="395" y="145" font-size="16" font-weight="700" fill="#007A76">${esc(latestActive ? fmt(latestActive.realized, true) : '—')}</text>
-    <text x="548" y="124" font-size="10.5" fill="#64748B">Unrealized</text>
-    <text x="548" y="145" font-size="16" font-weight="700" fill="#1E293B">${esc(latestActive ? fmt(latestActive.unrealized, true) : '—')}</text>
-    <rect x="395" y="168" width="293" height="8" rx="4" fill="#F1F5F9" />
-    <rect x="395" y="168" width="${rBarW.toFixed(1)}" height="8" rx="4" fill="#00A19C" />
+    <rect x="294" y="76" width="238" height="132" rx="14" fill="#FFFFFF" stroke="#E2E8F0" />
+    <text x="310" y="100" font-size="11.5" font-weight="600" fill="#475569">Realized / Unrealized</text>
+    <text x="516" y="100" text-anchor="end" font-size="11" fill="#64748B">${entitySummaries.length} books</text>
+    <text x="310" y="124" font-size="10.5" fill="#64748B">Realized</text>
+    <text x="310" y="145" font-size="15.5" font-weight="700" fill="#007A76">${esc(latestActive ? fmt(latestActive.realized, true) : '—')}</text>
+    <text x="422" y="124" font-size="10.5" fill="#64748B">Unrealized</text>
+    <text x="422" y="145" font-size="15.5" font-weight="700" fill="#1E293B">${esc(latestActive ? fmt(latestActive.unrealized, true) : '—')}</text>
+    <rect x="310" y="168" width="198" height="8" rx="4" fill="#F1F5F9" />
+    <rect x="310" y="168" width="${rBarW.toFixed(1)}" height="8" rx="4" fill="#00A19C" />
   </g>
 
-  <!-- Card 3: Max Drawdown -->
+  <!-- Card 3: Max Drawdown (x=544, w=258) -->
   <g>
-    <rect x="730" y="76" width="333" height="132" rx="14" fill="#FFFFFF" stroke="#E2E8F0" />
-    <text x="748" y="100" font-size="11.5" font-weight="600" fill="#475569">Max Drawdown</text>
-    <text x="1045" y="100" text-anchor="end" font-size="11" font-weight="600" fill="#475569">${activeMddMetrics.maxDrawdownPct.toFixed(2)}%</text>
-    <text x="748" y="138" font-size="22" font-weight="700" fill="#DC2626">${esc(fmt(activeMddMetrics.maxDrawdownAmount))}</text>
-    <text x="748" y="168" font-size="11.5" fill="#64748B">Peak <tspan font-weight="700" fill="#0F172A">${esc(activeMddMetrics.mddPeakDateLabel)}</tspan> → MDD <tspan font-weight="700" fill="#DC2626">${esc(activeMddMetrics.maxDrawdownDateLabel)}</tspan></text>
-    <text x="748" y="186" font-size="10.5" fill="#94A3B8">Peak Value: ${esc(fmt(activeMddMetrics.mddPeakValue, true))}</text>
+    <rect x="544" y="76" width="258" height="132" rx="14" fill="#FFFFFF" stroke="#E2E8F0" />
+    <text x="560" y="100" font-size="11.5" font-weight="600" fill="#475569">Max Drawdown</text>
+    <text x="786" y="100" text-anchor="end" font-size="11" font-weight="600" fill="#475569">${activeMddMetrics.maxDrawdownPct.toFixed(2)}%</text>
+    <text x="560" y="138" font-size="19.5" font-weight="700" fill="#DC2626">${esc(fmt(activeMddMetrics.maxDrawdownAmount))}</text>
+    <text x="560" y="168" font-size="11" fill="#64748B">Peak <tspan font-weight="700" fill="#0F172A">${esc(activeMddMetrics.mddPeakDateLabel)}</tspan> → MDD <tspan font-weight="700" fill="#DC2626">${esc(activeMddMetrics.maxDrawdownDateLabel)}</tspan></text>
+    <text x="560" y="186" font-size="10.5" fill="#94A3B8">Peak Value: ${esc(fmt(activeMddMetrics.mddPeakValue, true))}</text>
   </g>
 
-  <!-- Card 4: MDD / GERL Utilization Speedometer -->
+  <!-- Card 4: MDD / Max Loss Utilization Speedometer (x=814, w=294) -->
   <g>
-    <rect x="1083" y="76" width="333" height="132" rx="14" fill="#FFFFFF" stroke="#E2E8F0" />
-    <text x="1101" y="100" font-size="11.5" font-weight="600" fill="#475569">${isGerlScope && !selectedEntity ? 'GERL Utilization' : 'MDD Utilization'}</text>
-    <text x="1398" y="100" text-anchor="end" font-size="11" font-weight="700" fill="${healthHex}">${esc(healthLabel)}</text>
+    <rect x="814" y="76" width="294" height="132" rx="14" fill="#FFFFFF" stroke="#E2E8F0" />
+    <text x="830" y="100" font-size="11.5" font-weight="600" fill="#475569">${esc(activeLimitName)} Utilization</text>
+    <text x="1092" y="100" text-anchor="end" font-size="11" font-weight="700" fill="${h1.hex}">${esc(h1.label)}</text>
 
-    <!-- Speedometer Arc (0-75-100-120%) -->
-    <path d="${arcPath(gCx, gCy, gR, 0, 75)}" fill="none" stroke="#00A19C" stroke-width="8" />
-    <path d="${arcPath(gCx, gCy, gR, 75, 100)}" fill="none" stroke="#F59E0B" stroke-width="8" />
-    <path d="${arcPath(gCx, gCy, gR, 100, 120)}" fill="none" stroke="#DC2626" stroke-width="8" />
-    <text x="${gCx - gR - 14}" y="${gCy + 2}" font-size="8.5" font-weight="600" fill="#94A3B8">0%</text>
-    <text x="${gCx + 24}" y="${gCy - gR - 6}" font-size="8.5" font-weight="700" fill="#D97706">75%</text>
-    <text x="${gCx + gR + 4}" y="${gCy - 18}" font-size="8.5" font-weight="700" fill="#DC2626">100%</text>
+    <path d="${arcPath(g1Cx, g1Cy, g1R, 0, 75)}" fill="none" stroke="#00A19C" stroke-width="7.5" />
+    <path d="${arcPath(g1Cx, g1Cy, g1R, 75, 100)}" fill="none" stroke="#F59E0B" stroke-width="7.5" />
+    <path d="${arcPath(g1Cx, g1Cy, g1R, 100, 120)}" fill="none" stroke="#DC2626" stroke-width="7.5" />
+    <text x="${g1Cx - g1R - 10}" y="${g1Cy + 2}" text-anchor="end" font-size="8" font-weight="600" fill="#94A3B8">0%</text>
+    <text x="${g1Cx + 22}" y="${g1Cy - g1R - 5}" font-size="8" font-weight="700" fill="#D97706">75%</text>
+    <text x="${g1Cx + g1R + 3}" y="${g1Cy - 17}" font-size="8" font-weight="700" fill="#DC2626">100%</text>
 
-    <polygon points="${needleLeft.x.toFixed(1)},${needleLeft.y.toFixed(1)} ${needleRight.x.toFixed(1)},${needleRight.y.toFixed(1)} ${needleTip.x.toFixed(1)},${needleTip.y.toFixed(1)}" fill="${healthHex}" />
-    <circle cx="${gCx}" cy="${gCy}" r="4" fill="#FFFFFF" stroke="${healthHex}" stroke-width="2" />
+    <polygon points="${n1.left.x.toFixed(1)},${n1.left.y.toFixed(1)} ${n1.right.x.toFixed(1)},${n1.right.y.toFixed(1)} ${n1.tip.x.toFixed(1)},${n1.tip.y.toFixed(1)}" fill="${h1.hex}" />
+    <circle cx="${g1Cx}" cy="${g1Cy}" r="3.8" fill="#FFFFFF" stroke="${h1.hex}" stroke-width="2" />
 
-    <text x="${gCx}" y="183" text-anchor="middle" font-size="15" font-weight="700" fill="${healthHex}">${activeMddMetrics.utilizationPct.toFixed(1)}% <tspan font-size="10.5" font-weight="500" fill="#64748B">/ ${esc(fmt(activeMddMetrics.mddLimit, true))}</tspan></text>
-    <text x="${gCx}" y="198" text-anchor="middle" font-size="10" fill="#64748B">Legroom: <tspan font-weight="700" fill="${activeMddMetrics.remainingLegroom < 0 ? '#DC2626' : '#334155'}">${esc(fmt(activeMddMetrics.remainingLegroom, true))}</tspan></text>
+    <text x="${g1Cx}" y="180" text-anchor="middle" font-size="14" font-weight="700" fill="${h1.hex}">${activeMddMetrics.utilizationPct.toFixed(1)}% <tspan font-size="10" font-weight="500" fill="#64748B">/ ${esc(fmt(activeMddMetrics.mddLimit, true))}</tspan></text>
+    <text x="${g1Cx}" y="196" text-anchor="middle" font-size="9.5" fill="#64748B">Legroom: <tspan font-weight="700" fill="${activeMddMetrics.remainingLegroom < 0 ? '#DC2626' : '#334155'}">${esc(fmt(activeMddMetrics.remainingLegroom, true))}</tspan></text>
+  </g>
+
+  <!-- Card 5: MDD / Max Loss Limit vs GERL Speedometer (x=1120, w=296) -->
+  <g>
+    <rect x="1120" y="76" width="296" height="132" rx="14" fill="#FFFFFF" stroke="#E2E8F0" />
+    <text x="1136" y="100" font-size="11.5" font-weight="600" fill="#475569">${esc(selectedEntity ? `${activeLimitFullName} vs GERL` : 'MDD Limits vs GERL')}</text>
+    <text x="1400" y="100" text-anchor="end" font-size="11" font-weight="700" fill="${h2.hex}">${esc(h2.label)}</text>
+
+    <path d="${arcPath(g2Cx, g2Cy, g2R, 0, 75)}" fill="none" stroke="#00A19C" stroke-width="7.5" />
+    <path d="${arcPath(g2Cx, g2Cy, g2R, 75, 100)}" fill="none" stroke="#F59E0B" stroke-width="7.5" />
+    <path d="${arcPath(g2Cx, g2Cy, g2R, 100, 120)}" fill="none" stroke="#DC2626" stroke-width="7.5" />
+    <text x="${g2Cx - g2R - 10}" y="${g2Cy + 2}" text-anchor="end" font-size="8" font-weight="600" fill="#94A3B8">0%</text>
+    <text x="${g2Cx + 22}" y="${g2Cy - g2R - 5}" font-size="8" font-weight="700" fill="#D97706">75%</text>
+    <text x="${g2Cx + g2R + 3}" y="${g2Cy - 17}" font-size="8" font-weight="700" fill="#DC2626">100%</text>
+
+    <polygon points="${n2.left.x.toFixed(1)},${n2.left.y.toFixed(1)} ${n2.right.x.toFixed(1)},${n2.right.y.toFixed(1)} ${n2.tip.x.toFixed(1)},${n2.tip.y.toFixed(1)}" fill="${h2.hex}" />
+    <circle cx="${g2Cx}" cy="${g2Cy}" r="3.8" fill="#FFFFFF" stroke="${h2.hex}" stroke-width="2" />
+
+    <text x="${g2Cx}" y="180" text-anchor="middle" font-size="14" font-weight="700" fill="${h2.hex}">${gerlUtilizationPct.toFixed(1)}% <tspan font-size="10" font-weight="500" fill="#64748B">/ ${esc(fmt(gerlUsd, true))}</tspan></text>
+    <text x="${g2Cx}" y="196" text-anchor="middle" font-size="9.5" fill="#64748B">Limit ${esc(fmt(activeScopeMddLimit, true))} · Headroom <tspan font-weight="700" fill="${gerlHeadroom < 0 ? '#DC2626' : '#334155'}">${esc(fmt(gerlHeadroom, true))}</tspan></text>
   </g>
 
   <!-- Row 2: Movement Remarks Banner (y = 222..270) -->
