@@ -10,6 +10,20 @@ export type CurrencyCode = 'USD' | 'MYR' | 'CAD';
 
 export type FxRates = Record<CurrencyCode, number>;
 
+export interface HistoricalFxRow {
+  id: string;
+  dateKey: string; // YYYY-MM-DD
+  dateLabel: string; // e.g., "04 Dec"
+  MYR: number; // 1 USD = X MYR
+  CAD: number; // 1 USD = X CAD
+}
+
+export interface FxParseResult {
+  rows: HistoricalFxRow[];
+  matchedSheet: string | null;
+  error: string | null;
+}
+
 export interface PnlRecord {
   id: string;
   dateKey: string; // YYYY-MM-DD for accurate chronological sorting

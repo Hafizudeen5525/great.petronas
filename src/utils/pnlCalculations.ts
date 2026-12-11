@@ -3,6 +3,7 @@ import {
   DailySeriesPoint,
   EntitySummary,
   FxRates,
+  HistoricalFxRow,
   LimitHealthStatus,
   MddUtilizationMetrics,
   PnlRecord,
@@ -31,6 +32,65 @@ export const DEFAULT_FX_RATES: FxRates = {
   MYR: 4.45,
   CAD: 1.41,
 };
+
+export const UNIT_FX_RATES: FxRates = {
+  USD: 1,
+  MYR: 1,
+  CAD: 1,
+};
+
+export function getFxRateForDate(
+  dateKey: string,
+  currency: CurrencyCode,
+  fallbackFxRates: FxRates = DEFAULT_FX_RATES,
+  historicalFxRows: HistoricalFxRow[] = []
+): number {
+  if (currency === 'USD') return 1;
+  if (historicalFxRows.length === 0) {
+    return fallbackFxRates[currency] || DEFAULT_FX_RATES[currency];
+  }
+
+  const sorted = historicalFxRows
+    .slice()
+    .sort((a, b) => a.dateKey.localeCompare(b.dateKey));
+
+  let matched: HistoricalFxRow | null = null;
+  for (const row of sorted) {
+    if (row.dateKey === dateKey) {
+      matched = row;
+      break;
+    }
+    if (row.dateKey < dateKey) {
+      matched = row;
+    } else {
+      break;
+    }
+  }
+
+  if (!matched) {
+    matched = sorted[0];
+  }
+
+  const rate = matched?.[currency];
+  return typeof rate === 'number' && rate > 0
+    ? rate
+    : fallbackFxRates[currency] || DEFAULT_FX_RATES[currency];
+}
+
+export function getLatestFxRates(
+  historicalFxRows: HistoricalFxRow[] = [],
+  fallbackFxRates: FxRates = DEFAULT_FX_RATES
+): FxRates {
+  if (historicalFxRows.length === 0) return fallbackFxRates;
+  const latest = historicalFxRows
+    .slice()
+    .sort((a, b) => b.dateKey.localeCompare(a.dateKey))[0];
+  return {
+    USD: 1,
+    MYR: latest.MYR > 0 ? latest.MYR : fallbackFxRates.MYR,
+    CAD: latest.CAD > 0 ? latest.CAD : fallbackFxRates.CAD,
+  };
+}
 
 export const CURRENCY_META: Record<
   CurrencyCode,
@@ -194,7 +254,10 @@ export function computeSpotPriceSummaries(
 export function computeDailySeries(
   records: PnlRecord[],
   selectedEntity: string | null,
-  statusFilter: StatusFilter = 'ALL'
+  statusFilter: StatusFilter = 'ALL',
+  currency: CurrencyCode = 'USD',
+  fallbackFxRates: FxRates = DEFAULT_FX_RATES,
+  historicalFxRows: HistoricalFxRow[] = []
 ): DailySeriesPoint[] {
   const filtered = selectedEntity
     ? records.filter((r) => r.entity === selectedEntity)
@@ -230,12 +293,15 @@ export function computeDailySeries(
   for (let i = 0; i < sortedKeys.length; i++) {
     const dateKey = sortedKeys[i];
     const bucket = byDate.get(dateKey)!;
+    const fxRate = getFxRateForDate(dateKey, currency, fallbackFxRates, historicalFxRows);
+    const realized = bucket.realized * fxRate;
+    const unrealized = bucket.unrealized * fxRate;
     const value =
       statusFilter === 'Realized'
-        ? bucket.realized
+        ? realized
         : statusFilter === 'Unrealized'
-          ? bucket.unrealized
-          : bucket.realized + bucket.unrealized;
+          ? unrealized
+          : realized + unrealized;
 
     const prevValue = i > 0 ? points[i - 1].value : null;
     const dailyChange = prevValue !== null ? value - prevValue : 0;
@@ -257,8 +323,8 @@ export function computeDailySeries(
     points.push({
       dateKey,
       dateLabel: bucket.dateLabel,
-      realized: bucket.realized,
-      unrealized: bucket.unrealized,
+      realized,
+      unrealized,
       value,
       dailyChange,
       dailyChangePct,
@@ -326,27 +392,46 @@ export function computeMddUtilization(
 export function computeEntitySummaries(
   records: PnlRecord[],
   statusFilter: StatusFilter = 'ALL',
-  entityLimits: Record<string, number> = {}
+  entityLimits: Record<string, number> = {},
+  currency: CurrencyCode = 'USD',
+  fallbackFxRates: FxRates = DEFAULT_FX_RATES,
+  historicalFxRows: HistoricalFxRow[] = []
 ): EntitySummary[] {
   const entities = Array.from(new Set(records.map((r) => r.entity)));
   const globalDates = Array.from(new Set(records.map((r) => r.dateKey))).sort((a, b) =>
     a.localeCompare(b)
   );
   const latestGlobalDate = globalDates[globalDates.length - 1] ?? '';
+  const latestGlobalRate = getFxRateForDate(
+    latestGlobalDate,
+    currency,
+    fallbackFxRates,
+    historicalFxRows
+  );
+  const latestFx = getLatestFxRates(historicalFxRows, fallbackFxRates);
 
-  const consolidatedLatest = records
-    .filter((r) => r.dateKey === latestGlobalDate)
-    .reduce((acc, r) => {
-      if (statusFilter !== 'ALL' && r.status !== statusFilter) return acc;
-      return acc + r.pnlToday;
-    }, 0);
+  const consolidatedLatest =
+    records
+      .filter((r) => r.dateKey === latestGlobalDate)
+      .reduce((acc, r) => {
+        if (statusFilter !== 'ALL' && r.status !== statusFilter) return acc;
+        return acc + r.pnlToday;
+      }, 0) * latestGlobalRate;
 
   const summaries: EntitySummary[] = entities.map((entity) => {
-    const series = computeDailySeries(records, entity, statusFilter);
+    const series = computeDailySeries(
+      records,
+      entity,
+      statusFilter,
+      currency,
+      fallbackFxRates,
+      historicalFxRows
+    );
     const latest = series[series.length - 1];
     const prev = series.length >= 2 ? series[series.length - 2] : null;
 
-    const mddLimit = entityLimits[entity] ?? getDefaultEntityLimit(entity);
+    const mddLimitUsd = entityLimits[entity] ?? getDefaultEntityLimit(entity);
+    const mddLimit = convertCurrency(mddLimitUsd, currency, latestFx);
     const mddMetrics = computeMddUtilization(series, mddLimit);
 
     const entityLatestRows = records.filter(

@@ -1,7 +1,18 @@
 import React, { useMemo, useState } from 'react';
 import { Search, ArrowUpDown } from 'lucide-react';
-import { CurrencyCode, FxRates, PnlRecord, StatusFilter } from '../types/pnl';
-import { DEFAULT_FX_RATES, formatCurrency } from '../utils/pnlCalculations';
+import {
+  CurrencyCode,
+  FxRates,
+  HistoricalFxRow,
+  PnlRecord,
+  StatusFilter,
+} from '../types/pnl';
+import {
+  DEFAULT_FX_RATES,
+  UNIT_FX_RATES,
+  formatCurrency,
+  getFxRateForDate,
+} from '../utils/pnlCalculations';
 import { InfoTip } from './InfoTip';
 
 interface EntityLedgerTableProps {
@@ -10,6 +21,7 @@ interface EntityLedgerTableProps {
   statusFilter: StatusFilter;
   currency: CurrencyCode;
   fxRates: FxRates;
+  historicalFxRows?: HistoricalFxRow[];
 }
 
 type SortField = 'date' | 'entity' | 'pnl';
@@ -20,6 +32,7 @@ export const EntityLedgerTable: React.FC<EntityLedgerTableProps> = ({
   statusFilter,
   currency,
   fxRates = DEFAULT_FX_RATES,
+  historicalFxRows = [],
 }) => {
   const [query, setQuery] = useState('');
   const [sortField, setSortField] = useState<SortField>('date');
@@ -50,11 +63,13 @@ export const EntityLedgerTable: React.FC<EntityLedgerTableProps> = ({
           cmp = a.entity.localeCompare(b.entity);
           if (cmp === 0) cmp = b.dateKey.localeCompare(a.dateKey);
         } else {
-          cmp = a.pnlToday - b.pnlToday;
+          const rateA = getFxRateForDate(a.dateKey, currency, fxRates, historicalFxRows);
+          const rateB = getFxRateForDate(b.dateKey, currency, fxRates, historicalFxRows);
+          cmp = a.pnlToday * rateA - b.pnlToday * rateB;
         }
         return sortAsc ? cmp : -cmp;
       });
-  }, [records, selectedEntity, statusFilter, query, sortField, sortAsc]);
+  }, [records, selectedEntity, statusFilter, query, sortField, sortAsc, currency, fxRates, historicalFxRows]);
 
   const toggleSort = (field: SortField) => {
     if (sortField === field) {
@@ -146,37 +161,51 @@ export const EntityLedgerTable: React.FC<EntityLedgerTableProps> = ({
                 </td>
               </tr>
             ) : (
-              filteredRows.map((row) => (
-                <tr key={row.id} className="hover:bg-[#E6F6F5]/30 transition-colors">
-                  <td className="py-2.5 px-4 font-mono text-slate-700 whitespace-nowrap tabular-nums">
-                    {row.dateLabel}
-                  </td>
-                  <td className="py-2.5 px-4 font-semibold text-slate-900 whitespace-nowrap">
-                    {row.entity}
-                  </td>
-                  <td className="py-2.5 px-4 whitespace-nowrap">
-                    <span
-                      className={
-                        row.status === 'Realized'
-                          ? 'text-[#007A76] font-medium'
-                          : 'text-slate-600'
+              filteredRows.map((row) => {
+                const rowRate = getFxRateForDate(
+                  row.dateKey,
+                  currency,
+                  fxRates,
+                  historicalFxRows
+                );
+                const convertedPnl = row.pnlToday * rowRate;
+                return (
+                  <tr key={row.id} className="hover:bg-[#E6F6F5]/30 transition-colors">
+                    <td className="py-2.5 px-4 font-mono text-slate-700 whitespace-nowrap tabular-nums">
+                      {row.dateLabel}
+                    </td>
+                    <td className="py-2.5 px-4 font-semibold text-slate-900 whitespace-nowrap">
+                      {row.entity}
+                    </td>
+                    <td className="py-2.5 px-4 whitespace-nowrap">
+                      <span
+                        className={
+                          row.status === 'Realized'
+                            ? 'text-[#007A76] font-medium'
+                            : 'text-slate-600'
+                        }
+                      >
+                        {row.status}
+                      </span>
+                    </td>
+                    <td
+                      title={
+                        currency !== 'USD'
+                          ? `1 USD = ${rowRate.toFixed(4)} ${currency}`
+                          : undefined
                       }
+                      className={`py-2.5 px-4 font-mono text-right whitespace-nowrap tabular-nums font-medium ${
+                        convertedPnl < 0 ? 'text-red-600' : 'text-slate-900'
+                      }`}
                     >
-                      {row.status}
-                    </span>
-                  </td>
-                  <td
-                    className={`py-2.5 px-4 font-mono text-right whitespace-nowrap tabular-nums font-medium ${
-                      row.pnlToday < 0 ? 'text-red-600' : 'text-slate-900'
-                    }`}
-                  >
-                    {formatCurrency(row.pnlToday, false, currency, fxRates)}
-                  </td>
-                  <td className="py-2.5 px-4 text-slate-600">
-                    {row.remarks || '—'}
-                  </td>
-                </tr>
-              ))
+                      {formatCurrency(convertedPnl, false, currency, UNIT_FX_RATES)}
+                    </td>
+                    <td className="py-2.5 px-4 text-slate-600">
+                      {row.remarks || '—'}
+                    </td>
+                  </tr>
+                );
+              })
             )}
           </tbody>
         </table>

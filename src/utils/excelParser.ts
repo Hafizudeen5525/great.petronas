@@ -1,5 +1,7 @@
 import * as XLSX from 'xlsx';
 import {
+  FxParseResult,
+  HistoricalFxRow,
   PnlRecord,
   PnlStatusType,
   SpotPriceColumn,
@@ -434,12 +436,94 @@ export function parsePriceDataTab(
   };
 }
 
+export function parseFxDataTab(
+  workbook: XLSX.WorkBook,
+  fxTabName = 'FX Data'
+): FxParseResult {
+  const sheetNames = workbook.SheetNames ?? [];
+  const trimmedTarget = fxTabName.trim();
+
+  const matchedSheet =
+    sheetNames.find((name) => name.trim() === trimmedTarget) ??
+    sheetNames.find((name) => name.trim().toLowerCase() === trimmedTarget.toLowerCase()) ??
+    sheetNames.find((name) => ['fx data', 'fx rates', 'fx'].includes(name.trim().toLowerCase())) ??
+    null;
+
+  if (!matchedSheet) {
+    return {
+      rows: [],
+      matchedSheet: null,
+      error: `Tab "${fxTabName}" was not found in this workbook.`,
+    };
+  }
+
+  const worksheet = workbook.Sheets[matchedSheet];
+  const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(worksheet, {
+    defval: '',
+    raw: true,
+  });
+
+  if (rawRows.length === 0) {
+    return {
+      rows: [],
+      matchedSheet,
+      error: `Tab "${matchedSheet}" is empty.`,
+    };
+  }
+
+  const headers = Object.keys(rawRows[0]);
+  const dateCol = findColumnKey(headers, ['Date', 'EOD', 'As Of Date'], ['date', 'eod']);
+  const myrCol = findColumnKey(headers, ['USD/MYR', 'USD MYR', 'MYR'], ['myr']);
+  const cadCol = findColumnKey(headers, ['USD/CAD', 'USD CAD', 'CAD'], ['cad']);
+
+  if (!dateCol || (!myrCol && !cadCol)) {
+    return {
+      rows: [],
+      matchedSheet,
+      error: `Missing Date or FX columns in "${matchedSheet}". Expected Date, USD/MYR, USD/CAD.`,
+    };
+  }
+
+  const parsedRows: HistoricalFxRow[] = [];
+  rawRows.forEach((row, idx) => {
+    const parsedDate = parseEodDate(row[dateCol]);
+    if (!parsedDate) return;
+    const myrVal = myrCol ? parseNumericPnl(row[myrCol]) : null;
+    const cadVal = cadCol ? parseNumericPnl(row[cadCol]) : null;
+    if ((myrVal === null || myrVal <= 0) && (cadVal === null || cadVal <= 0)) return;
+
+    parsedRows.push({
+      id: `fx-${idx}-${parsedDate.dateKey}`,
+      dateKey: parsedDate.dateKey,
+      dateLabel: parsedDate.dateLabel,
+      MYR: myrVal !== null && myrVal > 0 ? myrVal : 4.45,
+      CAD: cadVal !== null && cadVal > 0 ? cadVal : 1.41,
+    });
+  });
+
+  if (parsedRows.length === 0) {
+    return {
+      rows: [],
+      matchedSheet,
+      error: `No valid FX rows could be parsed from "${matchedSheet}".`,
+    };
+  }
+
+  return {
+    rows: parsedRows.sort((a, b) => a.dateKey.localeCompare(b.dateKey)),
+    matchedSheet,
+    error: null,
+  };
+}
+
 export function downloadExcelTemplate(
   records: PnlRecord[],
   tabName = 'Test Template',
   priceRows: SpotPriceRow[] = [],
   priceColumns: SpotPriceColumn[] = [],
-  priceTabName = 'Price Data'
+  priceTabName = 'Price Data',
+  fxRows: HistoricalFxRow[] = [],
+  fxTabName = 'FX Data'
 ): void {
   const sheetRows = records.map((r) => ({
     EOD: r.dateLabel.replace(' ', '-'),
@@ -477,6 +561,17 @@ export function downloadExcelTemplate(
       ...priceColumns.map((c) => ({ wch: Math.max(16, c.key.length + 3) })),
     ];
     XLSX.utils.book_append_sheet(workbook, priceWs, priceTabName || 'Price Data');
+  }
+
+  if (fxRows.length > 0) {
+    const fxSheetRows = fxRows.map((row) => ({
+      Date: row.dateLabel.replace(' ', '-'),
+      'USD/MYR': row.MYR,
+      'USD/CAD': row.CAD,
+    }));
+    const fxWs = XLSX.utils.json_to_sheet(fxSheetRows);
+    fxWs['!cols'] = [{ wch: 12 }, { wch: 14 }, { wch: 14 }];
+    XLSX.utils.book_append_sheet(workbook, fxWs, fxTabName || 'FX Data');
   }
 
   XLSX.writeFile(workbook, 'GREAT_PETRONAS_Trading_PnL_Template.xlsx');

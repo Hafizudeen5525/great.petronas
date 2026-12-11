@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import {
+  DEFAULT_SAMPLE_FX_ROWS,
   DEFAULT_SAMPLE_PRICE_COLUMNS,
   DEFAULT_SAMPLE_PRICE_ROWS,
   DEFAULT_SAMPLE_RECORDS,
@@ -33,6 +34,7 @@ import {
   CurrencyCode,
   FxRates,
   GroupLimitMode,
+  HistoricalFxRow,
   PllStrategyRecord,
   PnlRecord,
   SpotPriceColumn,
@@ -43,6 +45,7 @@ import {
   DEFAULT_ENTITY_MDD_LIMITS,
   DEFAULT_FX_RATES,
   DEFAULT_GERL_MYR,
+  UNIT_FX_RATES,
   computeDailySeries,
   computeEntitySummaries,
   computeMddUtilization,
@@ -55,10 +58,12 @@ import {
   getDefaultEntityLimit,
   getEntityLimitFullName,
   getEntityLimitName,
+  getLatestFxRates,
   getLimitHealthStatus,
 } from './utils/pnlCalculations';
 import {
   parseEodDate,
+  parseFxDataTab,
   parsePriceDataTab,
   parseSpotPriceColumnHeader,
   parseWorkbookTab,
@@ -85,6 +90,7 @@ const STORAGE_GERL_MYR_KEY = 'great_gerl_myr_v1';
 const STORAGE_CUSTOM_REMARKS_KEY = 'great_custom_remarks_v1';
 const STORAGE_CURRENCY_KEY = 'great_currency_v1';
 const STORAGE_FX_RATES_KEY = 'great_fx_rates_v1';
+const STORAGE_HIST_FX_KEY = 'great_historical_fx_v1';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
@@ -97,16 +103,30 @@ export default function App() {
   const [priceRows, setPriceRows] = useState<SpotPriceRow[]>(
     DEFAULT_SAMPLE_PRICE_ROWS
   );
+  const [historicalFxRows, setHistoricalFxRows] = useState<HistoricalFxRow[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_HIST_FX_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved) as HistoricalFxRow[];
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return DEFAULT_SAMPLE_FX_ROWS;
+  });
 
   const [isSampleData, setIsSampleData] = useState<boolean>(true);
   const [fileName, setFileName] = useState<string | null>(null);
   const [workbookRef, setWorkbookRef] = useState<XLSX.WorkBook | null>(null);
   const [targetTabName, setTargetTabName] = useState<string>('Test Template');
   const [priceTabName, setPriceTabName] = useState<string>('Price Data');
+  const [fxTabName, setFxTabName] = useState<string>('FX Data');
   const [availableSheets, setAvailableSheets] = useState<string[]>([]);
   const [parseWarnings, setParseWarnings] = useState<string[]>([]);
   const [parseError, setParseError] = useState<string | null>(null);
   const [priceParseMessage, setPriceParseMessage] = useState<string | null>(null);
+  const [fxParseMessage, setFxParseMessage] = useState<string | null>(null);
 
   const [pllRecords, setPllRecords] = useState<PllStrategyRecord[]>(
     DEFAULT_SAMPLE_PLL_RECORDS
@@ -236,10 +256,11 @@ export default function App() {
     try {
       localStorage.setItem(STORAGE_CURRENCY_KEY, currency);
       localStorage.setItem(STORAGE_FX_RATES_KEY, JSON.stringify(fxRates));
+      localStorage.setItem(STORAGE_HIST_FX_KEY, JSON.stringify(historicalFxRows));
     } catch {
       // ignore
     }
-  }, [currency, fxRates]);
+  }, [currency, fxRates, historicalFxRows]);
 
   useEffect(() => {
     try {
@@ -277,9 +298,22 @@ export default function App() {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [isDownloadMenuOpen]);
 
+  const latestFxRates = useMemo(
+    () => getLatestFxRates(historicalFxRows, fxRates),
+    [historicalFxRows, fxRates]
+  );
+
   const entitySummaries = useMemo(
-    () => computeEntitySummaries(records, statusFilter, entityLimits),
-    [records, statusFilter, entityLimits]
+    () =>
+      computeEntitySummaries(
+        records,
+        statusFilter,
+        entityLimits,
+        currency,
+        fxRates,
+        historicalFxRows
+      ),
+    [records, statusFilter, entityLimits, currency, fxRates, historicalFxRows]
   );
 
   const spotPriceSummaries = useMemo(
@@ -287,55 +321,87 @@ export default function App() {
     [priceRows, priceColumns]
   );
 
-  const sumOfEntityLimits = useMemo(() => {
+  const sumOfEntityLimitsDisplay = useMemo(() => {
     return entitySummaries.reduce((acc, item) => acc + item.mddLimit, 0);
   }, [entitySummaries]);
 
   const gerlUsd = useMemo(
-    () => gerlMyrToUsd(gerlMyr, fxRates),
-    [gerlMyr, fxRates]
+    () => gerlMyrToUsd(gerlMyr, latestFxRates),
+    [gerlMyr, latestFxRates]
   );
+
+  const gerlDisplayLimit = useMemo(() => {
+    if (currency === 'MYR') return gerlMyr;
+    if (currency === 'CAD') return gerlUsd * latestFxRates.CAD;
+    return gerlUsd;
+  }, [currency, gerlMyr, gerlUsd, latestFxRates]);
 
   const entityLimitsVsGerlPct = useMemo(
-    () => (gerlUsd > 0 ? (sumOfEntityLimits / gerlUsd) * 100 : 0),
-    [sumOfEntityLimits, gerlUsd]
+    () =>
+      gerlDisplayLimit > 0
+        ? (sumOfEntityLimitsDisplay / gerlDisplayLimit) * 100
+        : 0,
+    [sumOfEntityLimitsDisplay, gerlDisplayLimit]
   );
 
-  const groupEffectiveLimit =
-    groupLimitMode === 'custom' ? customGroupLimit : sumOfEntityLimits;
+  const groupEffectiveLimitDisplay =
+    groupLimitMode === 'custom'
+      ? convertCurrency(customGroupLimit, currency, latestFxRates)
+      : sumOfEntityLimitsDisplay;
 
   const activeSeries = useMemo(
-    () => computeDailySeries(records, selectedEntity, statusFilter),
-    [records, selectedEntity, statusFilter]
+    () =>
+      computeDailySeries(
+        records,
+        selectedEntity,
+        statusFilter,
+        currency,
+        fxRates,
+        historicalFxRows
+      ),
+    [records, selectedEntity, statusFilter, currency, fxRates, historicalFxRows]
   );
 
   const consolidatedSeries = useMemo(
-    () => computeDailySeries(records, null, statusFilter),
-    [records, statusFilter]
+    () =>
+      computeDailySeries(
+        records,
+        null,
+        statusFilter,
+        currency,
+        fxRates,
+        historicalFxRows
+      ),
+    [records, statusFilter, currency, fxRates, historicalFxRows]
   );
 
-  const activeScopeMddLimit = useMemo(() => {
+  const activeScopeMddLimitDisplay = useMemo(() => {
     if (selectedEntity) {
-      return entityLimits[selectedEntity] ?? getDefaultEntityLimit(selectedEntity);
+      const baseUsd =
+        entityLimits[selectedEntity] ?? getDefaultEntityLimit(selectedEntity);
+      return convertCurrency(baseUsd, currency, latestFxRates);
     }
-    return groupEffectiveLimit;
-  }, [selectedEntity, entityLimits, groupEffectiveLimit]);
+    return groupEffectiveLimitDisplay;
+  }, [selectedEntity, entityLimits, currency, latestFxRates, groupEffectiveLimitDisplay]);
 
   const activeMddMetrics = useMemo(
-    () => computeMddUtilization(activeSeries, activeScopeMddLimit),
-    [activeSeries, activeScopeMddLimit]
+    () => computeMddUtilization(activeSeries, activeScopeMddLimitDisplay),
+    [activeSeries, activeScopeMddLimitDisplay]
   );
 
   const gerlUtilizationPct = useMemo(
-    () => (gerlUsd > 0 ? (activeScopeMddLimit / gerlUsd) * 100 : 0),
-    [activeScopeMddLimit, gerlUsd]
+    () =>
+      gerlDisplayLimit > 0
+        ? (activeScopeMddLimitDisplay / gerlDisplayLimit) * 100
+        : 0,
+    [activeScopeMddLimitDisplay, gerlDisplayLimit]
   );
-  const gerlHeadroom = gerlUsd - activeScopeMddLimit;
+  const gerlHeadroomDisplay = gerlDisplayLimit - activeScopeMddLimitDisplay;
   const gerlHealthStatus = getLimitHealthStatus(gerlUtilizationPct);
   const activeLimitName = selectedEntity ? getEntityLimitName(selectedEntity) : 'MDD';
   const activeLimitFullName = selectedEntity
     ? getEntityLimitFullName(selectedEntity)
-    : 'MDD Limit';
+    : 'Aggregated EMR';
 
   const latestActive =
     activeSeries.length > 0 ? activeSeries[activeSeries.length - 1] : null;
@@ -382,22 +448,56 @@ export default function App() {
   };
 
   const formatSignedMil = (val: number): string => {
-    const converted = convertCurrency(val, currency, fxRates);
-    const sign = converted > 0 ? '+' : converted < 0 ? '-' : '';
-    const abs = Math.abs(converted);
+    const sign = val > 0 ? '+' : val < 0 ? '-' : '';
+    const abs = Math.abs(val);
     const symbol = currency === 'MYR' ? 'RM ' : currency === 'CAD' ? 'C$' : '$';
     if (abs >= 1_000_000) {
       return `${sign}${symbol}${(abs / 1_000_000).toFixed(2)} mil`;
     }
-    return formatSignedCurrency(val, true, currency, fxRates);
+    return formatSignedCurrency(val, true, currency, UNIT_FX_RATES);
   };
 
   const handleUpdateFxRate = (code: 'MYR' | 'CAD', rate: number) => {
     setFxRates((prev) => ({ ...prev, [code]: rate }));
   };
 
+  const handleUpdateFxRow = (rowId: string, field: 'MYR' | 'CAD', value: number) => {
+    setHistoricalFxRows((prev) =>
+      prev.map((row) => (row.id === rowId ? { ...row, [field]: value } : row))
+    );
+  };
+
+  const handleAddFxRow = (dateRaw: string, myr: number, cad: number) => {
+    const parsed = parseEodDate(dateRaw);
+    if (!parsed) return;
+    setHistoricalFxRows((prev) => {
+      const idx = prev.findIndex((r) => r.dateKey === parsed.dateKey);
+      if (idx !== -1) {
+        const updated = [...prev];
+        updated[idx] = { ...updated[idx], MYR: myr, CAD: cad };
+        return updated;
+      }
+      return [
+        ...prev,
+        {
+          id: `fx-manual-${parsed.dateKey}-${Date.now()}`,
+          dateKey: parsed.dateKey,
+          dateLabel: parsed.dateLabel,
+          MYR: myr,
+          CAD: cad,
+        },
+      ].sort((a, b) => a.dateKey.localeCompare(b.dateKey));
+    });
+  };
+
+  const handleDeleteFxRow = (rowId: string) => {
+    setHistoricalFxRows((prev) => prev.filter((r) => r.id !== rowId));
+  };
+
   const handleResetFxRates = () => {
     setFxRates({ ...DEFAULT_FX_RATES });
+    setHistoricalFxRows(DEFAULT_SAMPLE_FX_ROWS);
+    setFxParseMessage(null);
   };
 
   const handleUpdateEntityLimit = (entity: string, limit: number) => {
@@ -457,16 +557,21 @@ export default function App() {
     setIsExportingReport(true);
     try {
       const mover = displayMover;
+      const fxNoteLabel =
+        currency === 'USD'
+          ? 'USD Base'
+          : `${currency} (Latest 1 USD = ${latestFxRates[currency].toFixed(2)} · Historical FX)`;
       await downloadDashboardReportPdf({
         scopeLabel: scopeTitle,
         selectedEntity,
         statusFilter,
         currency,
-        fxRates,
+        fxRates: UNIT_FX_RATES,
+        fxNoteLabel,
         latestActive,
         prevActive,
         activeMddMetrics,
-        activeScopeMddLimit,
+        activeScopeMddLimit: activeScopeMddLimitDisplay,
         movementRemarkCause: mover ? formatRemarkCause(mover.latestRemarks) : 'EOD valuation',
         movementRemarkEntity: mover?.entity ?? scopeTitle,
         movementRemarkDeltaText: mover ? formatSignedMil(mover.dailyChange) : '0.00',
@@ -474,11 +579,12 @@ export default function App() {
         movementRemarkIsPositive: (mover?.dailyChange ?? 0) >= 0,
         customMovementRemark: activeCustomRemark,
         gerlLabel: `RM ${(gerlMyr / 1_000_000_000).toFixed(2)}B`,
-        gerlUsd,
+        gerlUsd: gerlDisplayLimit,
+        gerlDisplayLimit,
         gerlUtilizationPct,
-        gerlHeadroom,
+        gerlHeadroom: gerlHeadroomDisplay,
         gerlHealthStatus,
-        entityLimitsVsGerlLabel: `Entity Limits: ${formatCurrency(sumOfEntityLimits, true, currency, fxRates)} / GERL ${formatCurrency(gerlUsd, true, currency, fxRates)} (${entityLimitsVsGerlPct.toFixed(1)}%)`,
+        entityLimitsVsGerlLabel: `Aggregated EMR: ${formatCurrency(sumOfEntityLimitsDisplay, true, currency, UNIT_FX_RATES)} / GERL ${formatCurrency(gerlDisplayLimit, true, currency, UNIT_FX_RATES)} (${entityLimitsVsGerlPct.toFixed(1)}%)`,
         entitySummaries,
         series: activeSeries,
         spotPriceSummaries,
@@ -494,6 +600,7 @@ export default function App() {
       records,
       priceColumns,
       priceRows,
+      historicalFxRows,
       entityLimits,
       groupLimitMode,
       customGroupLimit,
@@ -533,6 +640,16 @@ export default function App() {
       } else {
         setPriceParseMessage(
           priceResult.error ?? `Tab "${priceTabName}" not found.`
+        );
+      }
+
+      const fxResult = parseFxDataTab(wb, fxTabName);
+      if (!fxResult.error && fxResult.rows.length > 0) {
+        setHistoricalFxRows(fxResult.rows);
+        setFxParseMessage(null);
+      } else {
+        setFxParseMessage(
+          fxResult.error ?? `Tab "${fxTabName}" not found. Using existing FX rates.`
         );
       }
 
@@ -632,6 +749,19 @@ export default function App() {
     }
   };
 
+  const handleFxTabChange = (newTab: string) => {
+    setFxTabName(newTab);
+    if (!workbookRef) return;
+
+    const fxResult = parseFxDataTab(workbookRef, newTab);
+    if (!fxResult.error && fxResult.rows.length > 0) {
+      setHistoricalFxRows(fxResult.rows);
+      setFxParseMessage(null);
+    } else {
+      setFxParseMessage(fxResult.error);
+    }
+  };
+
   const handleUpdatePriceCell = (
     rowId: string,
     colKey: string,
@@ -695,15 +825,18 @@ export default function App() {
     setRecords(DEFAULT_SAMPLE_RECORDS);
     setPriceColumns(DEFAULT_SAMPLE_PRICE_COLUMNS);
     setPriceRows(DEFAULT_SAMPLE_PRICE_ROWS);
+    setHistoricalFxRows(DEFAULT_SAMPLE_FX_ROWS);
     setIsSampleData(true);
     setFileName(null);
     setWorkbookRef(null);
     setTargetTabName('Test Template');
     setPriceTabName('Price Data');
+    setFxTabName('FX Data');
     setAvailableSheets([]);
     setParseWarnings([]);
     setParseError(null);
     setPriceParseMessage(null);
+    setFxParseMessage(null);
     setSelectedEntity(null);
   };
 
@@ -1027,7 +1160,7 @@ export default function App() {
                   }`}
                 >
                   <SlidersHorizontal className="w-3.5 h-3.5" />
-                  MDD Limits
+                  EMR &amp; GERL
                 </button>
               )}
 
@@ -1070,6 +1203,9 @@ export default function App() {
                     priceColumns={priceColumns}
                     priceTabName={priceTabName}
                     priceParseMessage={priceParseMessage}
+                    fxTabName={fxTabName}
+                    fxParseMessage={fxParseMessage}
+                    historicalFxRows={historicalFxRows}
                     isSampleData={isSampleData}
                     fileName={fileName}
                     targetTabName={targetTabName}
@@ -1080,11 +1216,15 @@ export default function App() {
                     groupLimitMode={groupLimitMode}
                     customGroupLimit={customGroupLimit}
                     gerlMyr={gerlMyr}
-                    groupEffectiveLimit={groupEffectiveLimit}
+                    groupEffectiveLimit={groupEffectiveLimitDisplay}
                     currency={currency}
                     fxRates={fxRates}
                     onUpdateFxRate={handleUpdateFxRate}
                     onResetFxRates={handleResetFxRates}
+                    onFxTabChange={handleFxTabChange}
+                    onUpdateFxRow={handleUpdateFxRow}
+                    onAddFxRow={handleAddFxRow}
+                    onDeleteFxRow={handleDeleteFxRow}
                     onUpdateEntityLimit={handleUpdateEntityLimit}
                     onGroupLimitModeChange={setGroupLimitMode}
                     onCustomGroupLimitChange={setCustomGroupLimit}
@@ -1142,7 +1282,7 @@ export default function App() {
                           <div className="flex items-center gap-2">
                             <ShieldAlert className="w-4 h-4 text-[#00A19C]" />
                             <h2 className="text-sm font-bold text-slate-800">
-                              MDD Limits &amp; GERL
+                              Aggregated EMR &amp; GERL
                             </h2>
                             <InfoTip text="Set each Entity Expected Risk Limit (base USD) and GERL (Group Expected Risk Limit in MYR)." />
                           </div>
@@ -1282,19 +1422,43 @@ export default function App() {
                           transition={{ duration: 0.18 }}
                         >
                           <div className="flex items-center justify-between text-xs text-slate-500">
-                            <span className="font-semibold text-slate-700">
-                              {selectedEntity
-                                ? `${selectedEntity} P&L`
-                                : 'Consolidated P&L'}
-                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-semibold text-slate-700">
+                                {selectedEntity
+                                  ? `${selectedEntity} P&L`
+                                  : 'Consolidated P&L'}
+                              </span>
+                              {latestActive && (
+                                <InfoTip
+                                  text={`Exact ${selectedEntity ? `${selectedEntity} P&L` : 'Consolidated P&L'}: ${formatCurrency(
+                                    latestActive.value,
+                                    false,
+                                    currency,
+                                    UNIT_FX_RATES
+                                  )}`}
+                                />
+                              )}
+                            </div>
                             <span className="tabular-nums">
                               {latestActive ? latestActive.dateLabel : '-'}
                             </span>
                           </div>
 
-                          <p className="mt-2.5 text-2xl font-bold tabular-nums text-slate-900 tracking-tight">
+                          <p
+                            title={
+                              latestActive
+                                ? formatCurrency(
+                                    latestActive.value,
+                                    false,
+                                    currency,
+                                    UNIT_FX_RATES
+                                  )
+                                : undefined
+                            }
+                            className="mt-2.5 text-2xl font-bold tabular-nums text-slate-900 tracking-tight"
+                          >
                             {latestActive
-                              ? formatCurrency(latestActive.value, false, currency, fxRates)
+                              ? formatCurrency(latestActive.value, true, currency, UNIT_FX_RATES)
                               : '0.00'}
                           </p>
 
@@ -1316,7 +1480,7 @@ export default function App() {
                                   latestActive.dailyChange,
                                   true,
                                   currency,
-                                  fxRates
+                                  UNIT_FX_RATES
                                 )}{' '}
                                 ({formatSignedPercent(latestActive.dailyChangePct)})
                               </span>
@@ -1360,7 +1524,7 @@ export default function App() {
                               </span>
                               <span className="text-base font-bold text-[#007A76]">
                                 {latestActive
-                                  ? formatCurrency(latestActive.realized, true, currency, fxRates)
+                                  ? formatCurrency(latestActive.realized, true, currency, UNIT_FX_RATES)
                                   : '—'}
                               </span>
                             </div>
@@ -1374,7 +1538,7 @@ export default function App() {
                                       latestActive.unrealized,
                                       true,
                                       currency,
-                                      fxRates
+                                      UNIT_FX_RATES
                                     )
                                   : '—'}
                               </span>
@@ -1422,11 +1586,16 @@ export default function App() {
                                 Max Drawdown
                               </span>
                               <InfoTip
-                                text={`Peak ${formatCurrency(
+                                text={`Exact MDD: ${formatCurrency(
+                                  activeMddMetrics.maxDrawdownAmount,
+                                  false,
+                                  currency,
+                                  UNIT_FX_RATES
+                                )}. Peak ${formatCurrency(
                                   activeMddMetrics.mddPeakValue,
                                   false,
                                   currency,
-                                  fxRates
+                                  UNIT_FX_RATES
                                 )} on ${activeMddMetrics.mddPeakDateLabel} before trough on ${activeMddMetrics.maxDrawdownDateLabel}.`}
                               />
                             </div>
@@ -1435,12 +1604,20 @@ export default function App() {
                             </span>
                           </div>
 
-                          <p className="mt-2.5 text-2xl font-bold tabular-nums text-red-600 tracking-tight">
-                            {formatCurrency(
+                          <p
+                            title={formatCurrency(
                               activeMddMetrics.maxDrawdownAmount,
                               false,
                               currency,
-                              fxRates
+                              UNIT_FX_RATES
+                            )}
+                            className="mt-2.5 text-2xl font-bold tabular-nums text-red-600 tracking-tight"
+                          >
+                            {formatCurrency(
+                              activeMddMetrics.maxDrawdownAmount,
+                              true,
+                              currency,
+                              UNIT_FX_RATES
                             )}
                           </p>
 
@@ -1454,12 +1631,12 @@ export default function App() {
                     </div>
                   </section>
 
-                  {/* 1a-ii. Dual Risk Speedometers: MDD Utilization & Limit vs GERL */}
+                  {/* 1a-ii. Dual Risk Speedometers: MDD Utilization vs Aggregated EMR & Aggregated EMR vs GERL */}
                   <section
                     aria-label="Risk Limit Speedometers"
                     className="grid grid-cols-1 md:grid-cols-2 gap-4"
                   >
-                    {/* Speedometer 1: Observed MDD vs MDD / Max Loss Limit */}
+                    {/* Speedometer 1: Observed MDD vs Aggregated EMR / Entity Limit */}
                     <div className="bg-white border border-slate-200 rounded-2xl shadow-sm px-5 py-4">
                       <AnimatePresence mode="wait">
                         <motion.div
@@ -1472,18 +1649,20 @@ export default function App() {
                           <div className="flex items-center justify-between text-xs pb-2 border-b border-slate-100">
                             <div className="flex items-center gap-1.5">
                               <span className="font-semibold text-slate-800">
-                                {activeLimitName} Utilization
+                                {selectedEntity
+                                  ? `${activeLimitName} Utilization`
+                                  : 'MDD Utilization vs Aggregated EMR'}
                               </span>
                               <InfoTip
                                 text={`Observed Max Drawdown divided by ${
                                   selectedEntity
                                     ? `${selectedEntity}'s ${activeLimitFullName}`
-                                    : 'Group MDD Limit (sum of entity limits)'
+                                    : 'Aggregated EMR (sum of entity limits)'
                                 } (${formatCurrency(
                                   activeMddMetrics.mddLimit,
                                   false,
                                   currency,
-                                  fxRates
+                                  UNIT_FX_RATES
                                 )}). Warning at 75%, breach at 100%.`}
                               />
                             </div>
@@ -1510,7 +1689,7 @@ export default function App() {
                                   activeMddMetrics.mddLimit,
                                   true,
                                   currency,
-                                  fxRates
+                                  UNIT_FX_RATES
                                 )}
                               />
                             </div>
@@ -1523,20 +1702,20 @@ export default function App() {
                                     activeMddMetrics.maxDrawdownAmount,
                                     true,
                                     currency,
-                                    fxRates
+                                    UNIT_FX_RATES
                                   )}
                                 </span>
                               </div>
                               <div className="flex items-center justify-between gap-2">
                                 <span className="text-slate-500">
-                                  {selectedEntity ? activeLimitFullName : 'Group MDD Limit'}
+                                  {selectedEntity ? activeLimitFullName : 'Aggregated EMR'}
                                 </span>
                                 <span className="font-bold text-slate-900">
                                   {formatCurrency(
                                     activeMddMetrics.mddLimit,
                                     true,
                                     currency,
-                                    fxRates
+                                    UNIT_FX_RATES
                                   )}
                                 </span>
                               </div>
@@ -1553,7 +1732,7 @@ export default function App() {
                                     activeMddMetrics.remainingLegroom,
                                     true,
                                     currency,
-                                    fxRates
+                                    UNIT_FX_RATES
                                   )}
                                 </span>
                               </div>
@@ -1563,7 +1742,7 @@ export default function App() {
                       </AnimatePresence>
                     </div>
 
-                    {/* Speedometer 2: MDD / Max Loss Limit vs GERL */}
+                    {/* Speedometer 2: Aggregated EMR / Entity Limit vs GERL */}
                     <div className="bg-white border border-slate-200 rounded-2xl shadow-sm px-5 py-4">
                       <AnimatePresence mode="wait">
                         <motion.div
@@ -1578,24 +1757,24 @@ export default function App() {
                               <span className="font-semibold text-slate-800">
                                 {selectedEntity
                                   ? `${activeLimitFullName} vs GERL`
-                                  : 'MDD Limits vs GERL'}
+                                  : 'Aggregated EMR vs GERL'}
                               </span>
                               <InfoTip
                                 align="right"
                                 text={`${
                                   selectedEntity
                                     ? `${selectedEntity} ${activeLimitFullName}`
-                                    : 'Sum of Entity MDD / Max Loss Limits'
+                                    : 'Aggregated EMR (sum of entity limits)'
                                 } (${formatCurrency(
-                                  activeScopeMddLimit,
+                                  activeScopeMddLimitDisplay,
                                   true,
                                   currency,
-                                  fxRates
+                                  UNIT_FX_RATES
                                 )}) divided by GERL (MYR ${(gerlMyr / 1_000_000_000).toFixed(2)} Bil = ${formatCurrency(
-                                  gerlUsd,
+                                  gerlDisplayLimit,
                                   true,
                                   currency,
-                                  fxRates
+                                  UNIT_FX_RATES
                                 )}). Warning at 75%, breach at 100%.`}
                               />
                             </div>
@@ -1619,10 +1798,10 @@ export default function App() {
                                 utilizationPct={gerlUtilizationPct}
                                 healthStatus={gerlHealthStatus}
                                 limitLabel={formatCurrency(
-                                  gerlUsd,
+                                  gerlDisplayLimit,
                                   true,
                                   currency,
-                                  fxRates
+                                  UNIT_FX_RATES
                                 )}
                               />
                             </div>
@@ -1630,14 +1809,14 @@ export default function App() {
                             <div className="flex-1 min-w-0 space-y-2.5 text-xs tabular-nums sm:border-l sm:border-slate-100 sm:pl-4">
                               <div className="flex items-center justify-between gap-2">
                                 <span className="text-slate-500">
-                                  {selectedEntity ? activeLimitFullName : 'Total MDD Limits'}
+                                  {selectedEntity ? activeLimitFullName : 'Aggregated EMR'}
                                 </span>
                                 <span className="font-bold text-slate-900">
                                   {formatCurrency(
-                                    activeScopeMddLimit,
+                                    activeScopeMddLimitDisplay,
                                     true,
                                     currency,
-                                    fxRates
+                                    UNIT_FX_RATES
                                   )}
                                 </span>
                               </div>
@@ -1646,23 +1825,23 @@ export default function App() {
                                   GERL (RM {(gerlMyr / 1_000_000_000).toFixed(2)}B)
                                 </span>
                                 <span className="font-bold text-[#007A76]">
-                                  {formatCurrency(gerlUsd, true, currency, fxRates)}
+                                  {formatCurrency(gerlDisplayLimit, true, currency, UNIT_FX_RATES)}
                                 </span>
                               </div>
                               <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
                                 <span className="text-slate-500">GERL Headroom</span>
                                 <span
                                   className={`font-bold ${
-                                    gerlHeadroom < 0
+                                    gerlHeadroomDisplay < 0
                                       ? 'text-red-600'
                                       : 'text-slate-700'
                                   }`}
                                 >
                                   {formatCurrency(
-                                    gerlHeadroom,
+                                    gerlHeadroomDisplay,
                                     true,
                                     currency,
-                                    fxRates
+                                    UNIT_FX_RATES
                                   )}
                                 </span>
                               </div>
@@ -1833,22 +2012,22 @@ export default function App() {
                         </span>
                         <div className="flex items-center gap-1.5 text-xs text-slate-600 tabular-nums">
                           <span>
-                            Entity Limits:{' '}
+                            Aggregated EMR:{' '}
                             <strong className="text-slate-900">
-                              {formatCurrency(sumOfEntityLimits, true, currency, fxRates)}
+                              {formatCurrency(sumOfEntityLimitsDisplay, true, currency, UNIT_FX_RATES)}
                             </strong>{' '}
                             / GERL{' '}
                             <strong className="text-[#007A76]">
-                              {formatCurrency(gerlUsd, true, currency, fxRates)}
+                              {formatCurrency(gerlDisplayLimit, true, currency, UNIT_FX_RATES)}
                             </strong>{' '}
                             ({entityLimitsVsGerlPct.toFixed(1)}%)
                           </span>
                           <InfoTip
-                            text={`Sum of FY2027 Entity Expected Risk Limits (${formatCurrency(
-                              sumOfEntityLimits,
+                            text={`Aggregated EMR (${formatCurrency(
+                              sumOfEntityLimitsDisplay,
                               true,
-                              'USD',
-                              fxRates
+                              currency,
+                              UNIT_FX_RATES
                             )}) vs GERL (MYR ${(gerlMyr / 1_000_000_000).toFixed(2)} Bil).`}
                           />
                         </div>
@@ -1943,7 +2122,7 @@ export default function App() {
                             </div>
 
                             <p className="mt-2 text-lg font-bold tabular-nums tracking-tight">
-                              {formatCurrency(item.latestPnl, true, currency, fxRates)}
+                              {formatCurrency(item.latestPnl, true, currency, UNIT_FX_RATES)}
                             </p>
 
                             <div className="mt-1 flex items-center gap-1 text-xs tabular-nums whitespace-nowrap">
@@ -1967,7 +2146,7 @@ export default function App() {
                                   item.dailyChange,
                                   true,
                                   currency,
-                                  fxRates
+                                  UNIT_FX_RATES
                                 )}
                               </span>
                               <span className="text-slate-400 text-[11px]">
@@ -1986,7 +2165,7 @@ export default function App() {
                                     isSelected ? 'text-slate-400' : 'text-slate-500'
                                   }`}
                                 >
-                                  {getEntityLimitName(item.entity)} ({formatCurrency(item.mddLimit, true, currency, fxRates)})
+                                  {getEntityLimitName(item.entity)} ({formatCurrency(item.mddLimit, true, currency, UNIT_FX_RATES)})
                                 </span>
                                 <span className={`font-bold shrink-0 ${utilTextClass}`}>
                                   {item.mddUtilizationPct.toFixed(1)}%
@@ -2018,12 +2197,11 @@ export default function App() {
                   <HistoricalPnlCharts
                     series={activeSeries}
                     scopeLabel={scopeTitle}
-                    mddLimit={activeScopeMddLimit}
+                    mddLimit={activeScopeMddLimitDisplay}
                     limitLabelPrefix={activeLimitFullName}
                     statusFilter={statusFilter}
                     onStatusFilterChange={setStatusFilter}
                     currency={currency}
-                    fxRates={fxRates}
                   />
 
                   {/* 4. Market Spot Price Ticker & Dynamic Price Cards under Historical P&L */}
@@ -2039,6 +2217,7 @@ export default function App() {
                     statusFilter={statusFilter}
                     currency={currency}
                     fxRates={fxRates}
+                    historicalFxRows={historicalFxRows}
                   />
                 </motion.div>
               )}

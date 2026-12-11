@@ -23,6 +23,7 @@ export interface DashboardReportInput {
   statusFilter: StatusFilter;
   currency: CurrencyCode;
   fxRates: FxRates;
+  fxNoteLabel?: string;
   latestActive: DailySeriesPoint | null;
   prevActive: DailySeriesPoint | null;
   activeMddMetrics: MddUtilizationMetrics;
@@ -35,6 +36,7 @@ export interface DashboardReportInput {
   customMovementRemark?: string | null;
   gerlLabel?: string;
   gerlUsd: number;
+  gerlDisplayLimit?: number;
   gerlUtilizationPct: number;
   gerlHeadroom: number;
   gerlHealthStatus: LimitHealthStatus;
@@ -85,6 +87,7 @@ function buildReportSvg(input: DashboardReportInput): string {
     statusFilter,
     currency,
     fxRates,
+    fxNoteLabel,
     latestActive,
     prevActive,
     activeMddMetrics,
@@ -97,6 +100,7 @@ function buildReportSvg(input: DashboardReportInput): string {
     customMovementRemark,
     gerlLabel,
     gerlUsd,
+    gerlDisplayLimit,
     gerlUtilizationPct,
     gerlHeadroom,
     gerlHealthStatus,
@@ -112,7 +116,8 @@ function buildReportSvg(input: DashboardReportInput): string {
     ent?.toUpperCase() === 'PETCO' ? 'Max Loss Limit' : 'MDD Limit';
 
   const activeLimitName = selectedEntity ? limitNameFor(selectedEntity) : 'MDD';
-  const activeLimitFullName = selectedEntity ? limitFullNameFor(selectedEntity) : 'MDD Limit';
+  const activeLimitFullName = selectedEntity ? limitFullNameFor(selectedEntity) : 'Aggregated EMR';
+  const gerlTargetDisplay = gerlDisplayLimit ?? gerlUsd;
 
   const fmt = (val: number, compact = false) =>
     formatCurrency(val, compact, currency, fxRates);
@@ -121,9 +126,10 @@ function buildReportSvg(input: DashboardReportInput): string {
 
   const eodLabel = latestActive?.dateLabel ?? '-';
   const fxNote =
-    currency === 'USD'
+    fxNoteLabel ??
+    (currency === 'USD'
       ? 'USD Base'
-      : `${currency} (1 USD = ${fxRates[currency].toFixed(2)})`;
+      : `${currency} (1 USD = ${fxRates[currency].toFixed(2)})`);
   const statusTitle = statusFilter === 'ALL' ? 'Total P&L' : statusFilter;
 
   // --- Card 2: Realized / Unrealized Bar ---
@@ -471,7 +477,7 @@ function buildReportSvg(input: DashboardReportInput): string {
     <rect x="24" y="76" width="258" height="132" rx="14" fill="#FFFFFF" stroke="#E2E8F0" />
     <text x="40" y="100" font-size="11.5" font-weight="600" fill="#475569">${esc(selectedEntity ? `${selectedEntity} P&L` : 'Consolidated P&L')}</text>
     <text x="266" y="100" text-anchor="end" font-size="11" fill="#64748B">${esc(eodLabel)}</text>
-    <text x="40" y="138" font-size="19.5" font-weight="700" fill="#0F172A">${esc(latestActive ? fmt(latestActive.value) : '0.00')}</text>
+    <text x="40" y="138" font-size="22" font-weight="700" fill="#0F172A">${esc(latestActive ? fmt(latestActive.value, true) : '0.00')}</text>
     <text x="40" y="168" font-size="11.5" font-weight="600" fill="${(latestActive?.dailyChange ?? 0) >= 0 ? '#00A19C' : '#DC2626'}">${latestActive ? `${esc(fmtSigned(latestActive.dailyChange, true))} (${esc(formatSignedPercent(latestActive.dailyChangePct))})` : '—'}</text>
     <text x="40" y="186" font-size="10.5" fill="#94A3B8">${esc(prevActive ? `vs ${prevActive.dateLabel}` : 'DoD Change')}</text>
   </g>
@@ -494,16 +500,16 @@ function buildReportSvg(input: DashboardReportInput): string {
     <rect x="544" y="76" width="258" height="132" rx="14" fill="#FFFFFF" stroke="#E2E8F0" />
     <text x="560" y="100" font-size="11.5" font-weight="600" fill="#475569">Max Drawdown</text>
     <text x="786" y="100" text-anchor="end" font-size="11" font-weight="600" fill="#475569">${activeMddMetrics.maxDrawdownPct.toFixed(2)}%</text>
-    <text x="560" y="138" font-size="19.5" font-weight="700" fill="#DC2626">${esc(fmt(activeMddMetrics.maxDrawdownAmount))}</text>
+    <text x="560" y="138" font-size="22" font-weight="700" fill="#DC2626">${esc(fmt(activeMddMetrics.maxDrawdownAmount, true))}</text>
     <text x="560" y="168" font-size="11" fill="#64748B">Peak <tspan font-weight="700" fill="#0F172A">${esc(activeMddMetrics.mddPeakDateLabel)}</tspan> → MDD <tspan font-weight="700" fill="#DC2626">${esc(activeMddMetrics.maxDrawdownDateLabel)}</tspan></text>
     <text x="560" y="186" font-size="10.5" fill="#94A3B8">Peak Value: ${esc(fmt(activeMddMetrics.mddPeakValue, true))}</text>
   </g>
 
-  <!-- Card 4: MDD / Max Loss Utilization Speedometer (x=814, w=294) -->
+  <!-- Card 4: MDD Utilization vs Aggregated EMR Speedometer (x=814, w=294) -->
   <g>
     <rect x="814" y="76" width="294" height="132" rx="14" fill="#FFFFFF" stroke="#E2E8F0" />
-    <text x="830" y="100" font-size="11.5" font-weight="600" fill="#475569">${esc(activeLimitName)} Utilization</text>
-    <text x="1092" y="100" text-anchor="end" font-size="11" font-weight="700" fill="${h1.hex}">${esc(h1.label)}</text>
+    <text x="830" y="100" font-size="11" font-weight="600" fill="#475569">${esc(selectedEntity ? `${activeLimitName} Utilization` : 'MDD Utilization vs Aggregated EMR')}</text>
+    <text x="1092" y="100" text-anchor="end" font-size="10.5" font-weight="700" fill="${h1.hex}">${esc(h1.label)}</text>
 
     <path d="${arcPath(g1Cx, g1Cy, g1R, 0, 75)}" fill="none" stroke="#00A19C" stroke-width="7.5" />
     <path d="${arcPath(g1Cx, g1Cy, g1R, 75, 100)}" fill="none" stroke="#F59E0B" stroke-width="7.5" />
@@ -519,11 +525,11 @@ function buildReportSvg(input: DashboardReportInput): string {
     <text x="${g1Cx}" y="196" text-anchor="middle" font-size="9.5" fill="#64748B">Legroom: <tspan font-weight="700" fill="${activeMddMetrics.remainingLegroom < 0 ? '#DC2626' : '#334155'}">${esc(fmt(activeMddMetrics.remainingLegroom, true))}</tspan></text>
   </g>
 
-  <!-- Card 5: MDD / Max Loss Limit vs GERL Speedometer (x=1120, w=296) -->
+  <!-- Card 5: Aggregated EMR vs GERL Speedometer (x=1120, w=296) -->
   <g>
     <rect x="1120" y="76" width="296" height="132" rx="14" fill="#FFFFFF" stroke="#E2E8F0" />
-    <text x="1136" y="100" font-size="11.5" font-weight="600" fill="#475569">${esc(selectedEntity ? `${activeLimitFullName} vs GERL` : 'MDD Limits vs GERL')}</text>
-    <text x="1400" y="100" text-anchor="end" font-size="11" font-weight="700" fill="${h2.hex}">${esc(h2.label)}</text>
+    <text x="1136" y="100" font-size="11" font-weight="600" fill="#475569">${esc(selectedEntity ? `${activeLimitFullName} vs GERL` : 'Aggregated EMR vs GERL')}</text>
+    <text x="1400" y="100" text-anchor="end" font-size="10.5" font-weight="700" fill="${h2.hex}">${esc(h2.label)}</text>
 
     <path d="${arcPath(g2Cx, g2Cy, g2R, 0, 75)}" fill="none" stroke="#00A19C" stroke-width="7.5" />
     <path d="${arcPath(g2Cx, g2Cy, g2R, 75, 100)}" fill="none" stroke="#F59E0B" stroke-width="7.5" />
@@ -535,8 +541,8 @@ function buildReportSvg(input: DashboardReportInput): string {
     <polygon points="${n2.left.x.toFixed(1)},${n2.left.y.toFixed(1)} ${n2.right.x.toFixed(1)},${n2.right.y.toFixed(1)} ${n2.tip.x.toFixed(1)},${n2.tip.y.toFixed(1)}" fill="${h2.hex}" />
     <circle cx="${g2Cx}" cy="${g2Cy}" r="3.8" fill="#FFFFFF" stroke="${h2.hex}" stroke-width="2" />
 
-    <text x="${g2Cx}" y="180" text-anchor="middle" font-size="14" font-weight="700" fill="${h2.hex}">${gerlUtilizationPct.toFixed(1)}% <tspan font-size="10" font-weight="500" fill="#64748B">/ ${esc(fmt(gerlUsd, true))}</tspan></text>
-    <text x="${g2Cx}" y="196" text-anchor="middle" font-size="9.5" fill="#64748B">Limit ${esc(fmt(activeScopeMddLimit, true))} · Headroom <tspan font-weight="700" fill="${gerlHeadroom < 0 ? '#DC2626' : '#334155'}">${esc(fmt(gerlHeadroom, true))}</tspan></text>
+    <text x="${g2Cx}" y="180" text-anchor="middle" font-size="14" font-weight="700" fill="${h2.hex}">${gerlUtilizationPct.toFixed(1)}% <tspan font-size="10" font-weight="500" fill="#64748B">/ ${esc(fmt(gerlTargetDisplay, true))}</tspan></text>
+    <text x="${g2Cx}" y="196" text-anchor="middle" font-size="9.5" fill="#64748B">${esc(selectedEntity ? 'Limit' : 'Aggregated EMR')} ${esc(fmt(activeScopeMddLimit, true))} · Headroom <tspan font-weight="700" fill="${gerlHeadroom < 0 ? '#DC2626' : '#334155'}">${esc(fmt(gerlHeadroom, true))}</tspan></text>
   </g>
 
   <!-- Row 2: Movement Remarks Banner (y = 222..270) -->

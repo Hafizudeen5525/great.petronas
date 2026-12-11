@@ -18,16 +18,20 @@ import {
   EntitySummary,
   FxRates,
   GroupLimitMode,
+  HistoricalFxRow,
   PnlRecord,
   SpotPriceColumn,
   SpotPriceRow,
 } from '../types/pnl';
 import { downloadExcelTemplate, parseEodDate } from '../utils/excelParser';
 import {
+  UNIT_FX_RATES,
   formatCurrency,
   gerlMyrToUsd,
   getDefaultEntityLimit,
   getEntityLimitFullName,
+  getFxRateForDate,
+  getLatestFxRates,
 } from '../utils/pnlCalculations';
 import { InfoTip } from './InfoTip';
 
@@ -38,6 +42,9 @@ interface DataInputViewProps {
   priceColumns: SpotPriceColumn[];
   priceTabName: string;
   priceParseMessage: string | null;
+  fxTabName: string;
+  fxParseMessage: string | null;
+  historicalFxRows: HistoricalFxRow[];
   isSampleData: boolean;
   fileName: string | null;
   targetTabName: string;
@@ -53,6 +60,10 @@ interface DataInputViewProps {
   fxRates: FxRates;
   onUpdateFxRate: (code: 'MYR' | 'CAD', rate: number) => void;
   onResetFxRates: () => void;
+  onFxTabChange: (newTab: string) => void;
+  onUpdateFxRow: (rowId: string, field: 'MYR' | 'CAD', value: number) => void;
+  onAddFxRow: (dateRaw: string, myr: number, cad: number) => void;
+  onDeleteFxRow: (rowId: string) => void;
   onUpdateEntityLimit: (entity: string, limit: number) => void;
   onGroupLimitModeChange: (mode: GroupLimitMode) => void;
   onCustomGroupLimitChange: (limit: number) => void;
@@ -76,6 +87,9 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
   priceColumns,
   priceTabName,
   priceParseMessage,
+  fxTabName,
+  fxParseMessage,
+  historicalFxRows,
   isSampleData,
   fileName,
   targetTabName,
@@ -91,6 +105,10 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
   fxRates,
   onUpdateFxRate,
   onResetFxRates,
+  onFxTabChange,
+  onUpdateFxRow,
+  onAddFxRow,
+  onDeleteFxRow,
   onUpdateEntityLimit,
   onGroupLimitModeChange,
   onCustomGroupLimitChange,
@@ -110,11 +128,17 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
   const [isDragging, setIsDragging] = useState(false);
   const [tabDraft, setTabDraft] = useState(targetTabName);
   const [priceTabDraft, setPriceTabDraft] = useState(priceTabName);
+  const [fxTabDraft, setFxTabDraft] = useState(fxTabName);
 
   const [newColHeader, setNewColHeader] = useState('');
   const [newPriceDate, setNewPriceDate] = useState('06-Dec');
   const [newRowPrices, setNewRowPrices] = useState<Record<string, string>>({});
   const [priceFormError, setPriceFormError] = useState<string | null>(null);
+
+  const [newFxDate, setNewFxDate] = useState('05-Dec');
+  const [newFxMyr, setNewFxMyr] = useState('4.45');
+  const [newFxCad, setNewFxCad] = useState('1.41');
+  const [fxFormError, setFxFormError] = useState<string | null>(null);
 
   React.useEffect(() => {
     setTabDraft(targetTabName);
@@ -123,6 +147,10 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
   React.useEffect(() => {
     setPriceTabDraft(priceTabName);
   }, [priceTabName]);
+
+  React.useEffect(() => {
+    setFxTabDraft(fxTabName);
+  }, [fxTabName]);
 
   const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -150,6 +178,26 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
     if (priceTabDraft.trim() && priceTabDraft.trim() !== priceTabName) {
       onPriceTabChange(priceTabDraft.trim());
     }
+    if (fxTabDraft.trim() && fxTabDraft.trim() !== fxTabName) {
+      onFxTabChange(fxTabDraft.trim());
+    }
+  };
+
+  const handleAddFxSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsed = parseEodDate(newFxDate);
+    if (!parsed) {
+      setFxFormError('Enter a valid date (e.g. 05-Dec).');
+      return;
+    }
+    const myrVal = Number(newFxMyr);
+    const cadVal = Number(newFxCad);
+    if (!Number.isFinite(myrVal) || myrVal <= 0 || !Number.isFinite(cadVal) || cadVal <= 0) {
+      setFxFormError('Enter valid positive USD/MYR and USD/CAD rates.');
+      return;
+    }
+    setFxFormError(null);
+    onAddFxRow(newFxDate, myrVal, cadVal);
   };
 
   const handleAddColSubmit = (e: React.FormEvent) => {
@@ -213,7 +261,7 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
                 <h2 className="text-base font-bold text-slate-800">
                   Import Workbook
                 </h2>
-                <InfoTip text={`Reads P&L from "${targetTabName}" and Spot Prices from "${priceTabName}".`} />
+                <InfoTip text={`Reads P&L from "${targetTabName}", Spot Prices from "${priceTabName}", and Historical FX from "${fxTabName}".`} />
               </div>
               <button
                 type="button"
@@ -223,7 +271,9 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
                     targetTabName,
                     priceRows,
                     priceColumns,
-                    priceTabName
+                    priceTabName,
+                    historicalFxRows,
+                    fxTabName
                   )
                 }
                 className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-[#007A76] bg-[#E6F6F5] hover:bg-[#d2efed] rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
@@ -323,8 +373,8 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
         <div className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl shadow-sm p-6 flex flex-col justify-between">
           <div className="space-y-4">
             <div className="flex items-center gap-2">
-              <h3 className="text-base font-bold text-slate-800">Worksheet Tabs</h3>
-              <InfoTip text="Set the Excel worksheet names GREAT should read for P&L and Spot Prices." />
+              <p className="text-xs font-bold text-slate-800">Worksheet Tabs</p>
+              <InfoTip text="Set the Excel worksheet names GREAT should read for P&L, Spot Prices, and Historical FX." />
             </div>
 
             <form onSubmit={handleApplyTabs} className="space-y-3">
@@ -352,13 +402,30 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
                 >
                   Spot Price Tab
                 </label>
+                <input
+                  id="price-tab-input"
+                  type="text"
+                  value={priceTabDraft}
+                  onChange={(e) => setPriceTabDraft(e.target.value)}
+                  placeholder="Price Data"
+                  className="w-full px-3 py-2 text-xs font-medium bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#00A19C]/30 focus:border-[#00A19C]"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="fx-tab-input"
+                  className="block text-xs font-semibold text-slate-600 mb-1"
+                >
+                  Historical FX Tab
+                </label>
                 <div className="flex items-center gap-2">
                   <input
-                    id="price-tab-input"
+                    id="fx-tab-input"
                     type="text"
-                    value={priceTabDraft}
-                    onChange={(e) => setPriceTabDraft(e.target.value)}
-                    placeholder="Price Data"
+                    value={fxTabDraft}
+                    onChange={(e) => setFxTabDraft(e.target.value)}
+                    placeholder="FX Data"
                     className="flex-1 min-w-0 px-3 py-2 text-xs font-medium bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#00A19C]/30 focus:border-[#00A19C]"
                   />
                   <button
@@ -597,82 +664,244 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
         </div>
       </section>
 
-      {/* Row 2b: FX Rate Configuration (Base USD to MYR / CAD) */}
-      <section className="bg-white border border-slate-200 rounded-2xl shadow-sm p-6">
-        <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-100">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-[#E6F6F5] text-[#00A19C] flex items-center justify-center shrink-0">
-              <Coins className="w-4 h-4" />
+      {/* Row 2b: Historical & Fallback FX Rates (Base USD to MYR / CAD) */}
+      {(() => {
+        const latestFx = getLatestFxRates(historicalFxRows, fxRates);
+        const latestFxRow =
+          historicalFxRows.length > 0
+            ? historicalFxRows
+                .slice()
+                .sort((a, b) => b.dateKey.localeCompare(a.dateKey))[0]
+            : null;
+
+        return (
+          <section className="bg-white border border-slate-200 rounded-2xl shadow-sm p-6">
+            <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-100">
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <div className="w-8 h-8 rounded-xl bg-[#E6F6F5] text-[#00A19C] flex items-center justify-center shrink-0">
+                  <Coins className="w-4 h-4" />
+                </div>
+                <h2 className="text-base font-bold text-slate-800">
+                  Historical FX Rates ({fxTabName})
+                </h2>
+                <InfoTip text="Historical daily FX rates (1 USD = MYR / CAD) are matched by EOD date across P&L history, drawdowns, and ledger. Fallback rates apply when a date falls outside the table." />
+                {latestFxRow && (
+                  <span className="text-xs font-medium text-[#007A76] tabular-nums">
+                    · Latest ({latestFxRow.dateLabel}): 1 USD = {latestFx.MYR.toFixed(4)} MYR / {latestFx.CAD.toFixed(4)} CAD
+                  </span>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={onResetFxRates}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 border border-slate-200 rounded-xl hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Reset FX
+              </button>
             </div>
-            <h2 className="text-base font-bold text-slate-800">FX Rates (vs USD)</h2>
-            <InfoTip text="Set exchange rates relative to 1 USD for the dashboard USD / MYR / CAD currency toggle." />
-          </div>
 
-          <button
-            type="button"
-            onClick={onResetFxRates}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 border border-slate-200 rounded-xl hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            Reset FX
-          </button>
-        </div>
+            {fxParseMessage && (
+              <div className="mt-4 p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center gap-2 text-xs text-slate-700">
+                <AlertCircle className="w-4 h-4 text-slate-500 shrink-0" />
+                <span>{fxParseMessage}</span>
+              </div>
+            )}
 
-        <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
-            <span className="block text-xs font-bold text-slate-800">USD (Base)</span>
-            <div className="mt-2 px-3 py-1.5 text-xs font-semibold text-right tabular-nums text-slate-500 bg-white border border-slate-200 rounded-lg">
-              1.0000
+            <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+                <span className="block text-xs font-bold text-slate-800">USD (Base)</span>
+                <div className="mt-2 px-3 py-1.5 text-xs font-semibold text-right tabular-nums text-slate-500 bg-white border border-slate-200 rounded-lg">
+                  1.0000
+                </div>
+              </div>
+
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+                <label
+                  htmlFor="fx-rate-myr"
+                  className="flex items-center justify-between text-xs font-bold text-slate-800"
+                >
+                  <span>Fallback USD / MYR</span>
+                  <span className="text-[11px] font-normal text-slate-500">1 USD =</span>
+                </label>
+                <input
+                  id="fx-rate-myr"
+                  type="number"
+                  min={0.01}
+                  step="0.0001"
+                  value={fxRates.MYR}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    if (Number.isFinite(v) && v > 0) onUpdateFxRate('MYR', v);
+                  }}
+                  className="mt-2 w-full px-3 py-1.5 text-xs font-semibold text-right tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#00A19C]"
+                />
+              </div>
+
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+                <label
+                  htmlFor="fx-rate-cad"
+                  className="flex items-center justify-between text-xs font-bold text-slate-800"
+                >
+                  <span>Fallback USD / CAD</span>
+                  <span className="text-[11px] font-normal text-slate-500">1 USD =</span>
+                </label>
+                <input
+                  id="fx-rate-cad"
+                  type="number"
+                  min={0.01}
+                  step="0.0001"
+                  value={fxRates.CAD}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    if (Number.isFinite(v) && v > 0) onUpdateFxRate('CAD', v);
+                  }}
+                  className="mt-2 w-full px-3 py-1.5 text-xs font-semibold text-right tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#00A19C]"
+                />
+              </div>
             </div>
-          </div>
 
-          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
-            <label
-              htmlFor="fx-rate-myr"
-              className="flex items-center justify-between text-xs font-bold text-slate-800"
+            {/* Add / Update Historical EOD FX Row */}
+            <form
+              onSubmit={handleAddFxSubmit}
+              className="mt-4 p-3.5 bg-slate-50 border border-slate-200/80 rounded-xl space-y-2.5"
             >
-              <span>USD / MYR</span>
-              <span className="text-[11px] font-normal text-slate-500">1 USD =</span>
-            </label>
-            <input
-              id="fx-rate-myr"
-              type="number"
-              min={0.01}
-              step="0.01"
-              value={fxRates.MYR}
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                if (Number.isFinite(v) && v > 0) onUpdateFxRate('MYR', v);
-              }}
-              className="mt-2 w-full px-3 py-1.5 text-xs font-semibold text-right tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#00A19C]"
-            />
-          </div>
+              <div className="flex flex-wrap items-end gap-3">
+                <div className="w-28">
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    EOD Date
+                  </label>
+                  <input
+                    type="text"
+                    value={newFxDate}
+                    onChange={(e) => setNewFxDate(e.target.value)}
+                    placeholder="05-Dec"
+                    className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#00A19C]"
+                  />
+                </div>
 
-          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
-            <label
-              htmlFor="fx-rate-cad"
-              className="flex items-center justify-between text-xs font-bold text-slate-800"
-            >
-              <span>USD / CAD</span>
-              <span className="text-[11px] font-normal text-slate-500">1 USD =</span>
-            </label>
-            <input
-              id="fx-rate-cad"
-              type="number"
-              min={0.01}
-              step="0.01"
-              value={fxRates.CAD}
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                if (Number.isFinite(v) && v > 0) onUpdateFxRate('CAD', v);
-              }}
-              className="mt-2 w-full px-3 py-1.5 text-xs font-semibold text-right tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#00A19C]"
-            />
-          </div>
-        </div>
-      </section>
+                <div className="w-32">
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    USD / MYR
+                  </label>
+                  <input
+                    type="number"
+                    step="0.0001"
+                    min={0.01}
+                    value={newFxMyr}
+                    onChange={(e) => setNewFxMyr(e.target.value)}
+                    className="w-full px-2.5 py-1.5 text-xs text-right tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#00A19C]"
+                  />
+                </div>
 
-      {/* Row 3: Entity & Group MDD Risk Limits + GERL */}
+                <div className="w-32">
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    USD / CAD
+                  </label>
+                  <input
+                    type="number"
+                    step="0.0001"
+                    min={0.01}
+                    value={newFxCad}
+                    onChange={(e) => setNewFxCad(e.target.value)}
+                    className="w-full px-2.5 py-1.5 text-xs text-right tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#00A19C]"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#00A19C] hover:bg-[#007A76] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Save Date
+                </button>
+              </div>
+              {fxFormError && (
+                <p className="text-xs text-red-600 font-medium">{fxFormError}</p>
+              )}
+            </form>
+
+            {/* Historical FX Table */}
+            <div className="mt-4 overflow-x-auto max-h-[260px]">
+              <table className="w-full text-left border-collapse">
+                <thead className="sticky top-0 bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600 z-10">
+                  <tr>
+                    <th className="py-2.5 px-3 whitespace-nowrap">Date</th>
+                    <th className="py-2.5 px-3 text-right whitespace-nowrap">USD / MYR</th>
+                    <th className="py-2.5 px-3 text-right whitespace-nowrap">USD / CAD</th>
+                    <th className="py-2.5 px-3 text-right whitespace-nowrap" />
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs">
+                  {historicalFxRows.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} className="py-6 text-center text-slate-500">
+                        No historical FX rows configured. Fallback FX rates apply.
+                      </td>
+                    </tr>
+                  ) : (
+                    historicalFxRows
+                      .slice()
+                      .sort((a, b) => b.dateKey.localeCompare(a.dateKey))
+                      .map((row) => (
+                        <tr key={row.id} className="hover:bg-slate-50/70">
+                          <td className="py-2 px-3 font-semibold text-slate-800 whitespace-nowrap tabular-nums">
+                            {row.dateLabel}
+                          </td>
+                          <td className="py-2 px-3 text-right whitespace-nowrap">
+                            <input
+                              type="number"
+                              step="0.0001"
+                              min={0.01}
+                              aria-label={`USD/MYR on ${row.dateLabel}`}
+                              value={row.MYR}
+                              onChange={(e) => {
+                                const v = Number(e.target.value);
+                                if (Number.isFinite(v) && v > 0) {
+                                  onUpdateFxRow(row.id, 'MYR', v);
+                                }
+                              }}
+                              className="w-28 px-2 py-1 text-xs text-right tabular-nums bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:border-[#00A19C]"
+                            />
+                          </td>
+                          <td className="py-2 px-3 text-right whitespace-nowrap">
+                            <input
+                              type="number"
+                              step="0.0001"
+                              min={0.01}
+                              aria-label={`USD/CAD on ${row.dateLabel}`}
+                              value={row.CAD}
+                              onChange={(e) => {
+                                const v = Number(e.target.value);
+                                if (Number.isFinite(v) && v > 0) {
+                                  onUpdateFxRow(row.id, 'CAD', v);
+                                }
+                              }}
+                              className="w-28 px-2 py-1 text-xs text-right tabular-nums bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:border-[#00A19C]"
+                            />
+                          </td>
+                          <td className="py-2 px-3 text-right whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => onDeleteFxRow(row.id)}
+                              className="p-1 text-slate-400 hover:text-red-600 transition-colors cursor-pointer"
+                              title={`Remove FX for ${row.dateLabel}`}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        );
+      })()}
+
+      {/* Row 3: Aggregated EMR & GERL */}
       <section className="bg-white border border-slate-200 rounded-2xl shadow-sm p-6">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pb-4 border-b border-slate-100">
           <div className="flex items-center gap-2.5">
@@ -680,9 +909,9 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
               <ShieldAlert className="w-4 h-4" />
             </div>
             <h2 className="text-base font-bold text-slate-800">
-              MDD Limits &amp; GERL
+              Aggregated EMR &amp; GERL
             </h2>
-            <InfoTip text="Set each Entity Expected Risk Limit (base USD) and the Group Expected Risk Limit (GERL in MYR). GERL acts as the ceiling for Group MDD and total entity limits." />
+            <InfoTip text="Set each Entity Expected Risk Limit (base USD) and the Group Expected Risk Limit (GERL in MYR). GERL acts as the ceiling for Aggregated EMR." />
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
@@ -717,7 +946,7 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
                 type="number"
                 min={0}
                 step={1000000}
-                aria-label="Custom Group MDD Limit"
+                aria-label="Custom Aggregated EMR (USD)"
                 value={customGroupLimit}
                 onChange={(e) =>
                   onCustomGroupLimitChange(Math.max(0, Number(e.target.value) || 0))
@@ -726,9 +955,9 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
               />
             ) : (
               <span className="text-xs text-slate-600 tabular-nums px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl">
-                Group MDD Limit:{' '}
+                Aggregated EMR:{' '}
                 <strong className="text-slate-900">
-                  {formatCurrency(groupEffectiveLimit, true, currency, fxRates)}
+                  {formatCurrency(groupEffectiveLimit, true, currency, UNIT_FX_RATES)}
                 </strong>
               </span>
             )}
@@ -744,14 +973,22 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
           </div>
         </div>
 
-        {/* GERL Ceiling vs Sum of Entity Limits */}
+        {/* GERL Ceiling vs Aggregated EMR */}
         {(() => {
-          const gerlUsd = gerlMyrToUsd(gerlMyr, fxRates);
-          const sumEntityLimits = entitySummaries.reduce(
+          const latestFx = getLatestFxRates(historicalFxRows, fxRates);
+          const gerlUsd = gerlMyrToUsd(gerlMyr, latestFx);
+          const gerlDisplay =
+            currency === 'MYR'
+              ? gerlMyr
+              : currency === 'CAD'
+                ? gerlUsd * latestFx.CAD
+                : gerlUsd;
+          const sumEntityLimitsDisplay = entitySummaries.reduce(
             (acc, item) => acc + item.mddLimit,
             0
           );
-          const allocPct = gerlUsd > 0 ? (sumEntityLimits / gerlUsd) * 100 : 0;
+          const allocPct =
+            gerlDisplay > 0 ? (sumEntityLimitsDisplay / gerlDisplay) * 100 : 0;
           const allocBarClass =
             allocPct >= 100
               ? 'bg-red-500'
@@ -768,7 +1005,7 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
                 >
                   <span>GERL (MYR)</span>
                   <span className="text-[11px] font-medium text-slate-600 tabular-nums">
-                    RM {(gerlMyr / 1_000_000_000).toFixed(2)}B ({formatCurrency(gerlUsd, true, 'USD', fxRates)})
+                    RM {(gerlMyr / 1_000_000_000).toFixed(2)}B ({formatCurrency(gerlUsd, true, 'USD', UNIT_FX_RATES)})
                   </span>
                 </label>
                 <input
@@ -787,13 +1024,13 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
               <div className="lg:col-span-7">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums mb-1.5">
                   <span className="font-semibold text-slate-700">
-                    Group Risk Limits vs GERL
+                    Aggregated EMR vs GERL
                   </span>
                   <span className="text-slate-600">
                     <strong className="text-slate-900">
-                      {formatCurrency(sumEntityLimits, true, currency, fxRates)}
+                      {formatCurrency(sumEntityLimitsDisplay, true, currency, UNIT_FX_RATES)}
                     </strong>{' '}
-                    / {formatCurrency(gerlUsd, true, currency, fxRates)} (
+                    / {formatCurrency(gerlDisplay, true, currency, UNIT_FX_RATES)} (
                     <strong
                       className={
                         allocPct >= 100
@@ -860,10 +1097,10 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
                       )}
                     </td>
                     <td className="py-3 px-4 text-right tabular-nums text-slate-700 whitespace-nowrap">
-                      {formatCurrency(item.latestPnl, true, currency, fxRates)}
+                      {formatCurrency(item.latestPnl, true, currency, UNIT_FX_RATES)}
                     </td>
                     <td className="py-3 px-4 text-right tabular-nums text-red-600 font-medium whitespace-nowrap">
-                      {formatCurrency(item.maxDrawdownAmount, true, currency, fxRates)} (
+                      {formatCurrency(item.maxDrawdownAmount, true, currency, UNIT_FX_RATES)} (
                       {item.maxDrawdownPct.toFixed(2)}%)
                     </td>
                     <td className="py-3 px-4 text-right whitespace-nowrap">
@@ -895,7 +1132,7 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
                         item.remainingLegroom < 0 ? 'text-red-600' : 'text-slate-700'
                       }`}
                     >
-                      {formatCurrency(item.remainingLegroom, true, currency, fxRates)}
+                      {formatCurrency(item.remainingLegroom, true, currency, UNIT_FX_RATES)}
                     </td>
                     <td className={`py-3 px-4 whitespace-nowrap ${statusClass}`}>
                       {statusLabel}
@@ -937,29 +1174,38 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
                 .slice()
                 .sort((a, b) => b.dateKey.localeCompare(a.dateKey))
                 .slice(0, 50)
-                .map((row) => (
-                  <tr key={row.id} className="hover:bg-slate-50/80">
-                    <td className="py-2.5 px-4 text-slate-700 whitespace-nowrap tabular-nums">
-                      {row.dateLabel}
-                    </td>
-                    <td className="py-2.5 px-4 font-semibold text-slate-900 whitespace-nowrap">
-                      {row.entity}
-                    </td>
-                    <td
-                      className={`py-2.5 px-4 text-right whitespace-nowrap tabular-nums font-medium ${
-                        row.pnlToday < 0 ? 'text-red-600' : 'text-slate-900'
-                      }`}
-                    >
-                      {formatCurrency(row.pnlToday, false, currency, fxRates)}
-                    </td>
-                    <td className="py-2.5 px-4 whitespace-nowrap text-slate-600">
-                      {row.status}
-                    </td>
-                    <td className="py-2.5 px-4 text-slate-600 max-w-md truncate">
-                      {row.remarks || '—'}
-                    </td>
-                  </tr>
-                ))}
+                .map((row) => {
+                  const rowRate = getFxRateForDate(
+                    row.dateKey,
+                    currency,
+                    fxRates,
+                    historicalFxRows
+                  );
+                  const convertedPnl = row.pnlToday * rowRate;
+                  return (
+                    <tr key={row.id} className="hover:bg-slate-50/80">
+                      <td className="py-2.5 px-4 text-slate-700 whitespace-nowrap tabular-nums">
+                        {row.dateLabel}
+                      </td>
+                      <td className="py-2.5 px-4 font-semibold text-slate-900 whitespace-nowrap">
+                        {row.entity}
+                      </td>
+                      <td
+                        className={`py-2.5 px-4 text-right whitespace-nowrap tabular-nums font-medium ${
+                          convertedPnl < 0 ? 'text-red-600' : 'text-slate-900'
+                        }`}
+                      >
+                        {formatCurrency(convertedPnl, false, currency, UNIT_FX_RATES)}
+                      </td>
+                      <td className="py-2.5 px-4 whitespace-nowrap text-slate-600">
+                        {row.status}
+                      </td>
+                      <td className="py-2.5 px-4 text-slate-600 max-w-md truncate">
+                        {row.remarks || '—'}
+                      </td>
+                    </tr>
+                  );
+                })}
             </tbody>
           </table>
         </div>

@@ -2,6 +2,7 @@ import {
   CurrencyCode,
   FxRates,
   GroupLimitMode,
+  HistoricalFxRow,
   PnlRecord,
   SpotPriceColumn,
   SpotPriceRow,
@@ -17,6 +18,7 @@ export interface InteractiveHtmlReportInput {
   records: PnlRecord[];
   priceColumns: SpotPriceColumn[];
   priceRows: SpotPriceRow[];
+  historicalFxRows: HistoricalFxRow[];
   entityLimits: Record<string, number>;
   groupLimitMode: GroupLimitMode;
   customGroupLimit: number;
@@ -45,6 +47,7 @@ export function buildInteractiveHtmlDocument(
     records: input.records,
     priceColumns: input.priceColumns,
     priceRows: input.priceRows,
+    historicalFxRows: input.historicalFxRows || [],
     entityLimits: input.entityLimits,
     defaultLimits: DEFAULT_ENTITY_MDD_LIMITS,
     fallbackLimit: FALLBACK_ENTITY_MDD_LIMIT,
@@ -382,13 +385,44 @@ export function buildInteractiveHtmlDocument(
       return (typeof r === 'number' && r > 0) ? r : 1;
     }
 
-    function convert(valUsd, cur) {
-      return valUsd * fxRate(cur || state.currency);
+    function getSortedFxRows() {
+      return (DATA.historicalFxRows || []).slice().sort(function (a, b) {
+        return a.dateKey.localeCompare(b.dateKey);
+      });
     }
 
-    function fmtCur(valUsd, compact) {
+    function getFxRateForDate(dateKey, cur) {
+      if (cur === 'USD') return 1;
+      var rows = getSortedFxRows();
+      if (!rows.length) return fxRate(cur);
+      var matched = null;
+      for (var i = 0; i < rows.length; i++) {
+        if (rows[i].dateKey === dateKey) {
+          matched = rows[i];
+          break;
+        }
+        if (rows[i].dateKey < dateKey) {
+          matched = rows[i];
+        } else {
+          break;
+        }
+      }
+      if (!matched) matched = rows[0];
+      var rate = matched && matched[cur];
+      return (typeof rate === 'number' && rate > 0) ? rate : fxRate(cur);
+    }
+
+    function getLatestFx(cur) {
+      if (cur === 'USD') return 1;
+      var rows = getSortedFxRows();
+      if (!rows.length) return fxRate(cur);
+      var latest = rows[rows.length - 1];
+      var rate = latest && latest[cur];
+      return (typeof rate === 'number' && rate > 0) ? rate : fxRate(cur);
+    }
+
+    function fmtCur(v, compact) {
       var cur = state.currency;
-      var v = convert(valUsd, cur);
       var abs = Math.abs(v);
       var sign = v < 0 ? '-' : '';
       var sym = CUR_SYMBOL[cur] || '$';
@@ -400,19 +434,17 @@ export function buildInteractiveHtmlDocument(
       return sign + sym + abs.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     }
 
-    function fmtSignedCur(valUsd, compact) {
-      var v = convert(valUsd, state.currency);
-      return (v > 0 ? '+' : '') + fmtCur(valUsd, compact);
+    function fmtSignedCur(v, compact) {
+      return (v > 0 ? '+' : '') + fmtCur(v, compact);
     }
 
-    function fmtSignedMil(valUsd) {
+    function fmtSignedMil(v) {
       var cur = state.currency;
-      var v = convert(valUsd, cur);
       var abs = Math.abs(v);
       var sign = v > 0 ? '+' : (v < 0 ? '-' : '');
       var sym = CUR_SYMBOL[cur] || '$';
       if (abs >= 1e6) return sign + sym + (abs / 1e6).toFixed(2) + ' mil';
-      return fmtSignedCur(valUsd, true);
+      return fmtSignedCur(v, true);
     }
 
     function fmtPct(v) {
@@ -455,7 +487,10 @@ export function buildInteractiveHtmlDocument(
       var peak = -Infinity, peakKey = '', peakLbl = '';
       for (var k = 0; k < keys.length; k++) {
         var b = map[keys[k]];
-        var val = statusFlt === 'Realized' ? b.realized : (statusFlt === 'Unrealized' ? b.unrealized : b.realized + b.unrealized);
+        var rate = getFxRateForDate(b.dateKey, state.currency);
+        var realizedDisp = b.realized * rate;
+        var unrealizedDisp = b.unrealized * rate;
+        var val = statusFlt === 'Realized' ? realizedDisp : (statusFlt === 'Unrealized' ? unrealizedDisp : realizedDisp + unrealizedDisp);
         var prev = k > 0 ? pts[k - 1].value : null;
         var chg = prev !== null ? val - prev : 0;
         var chgPct = (prev !== null && prev !== 0) ? (chg / Math.abs(prev)) * 100 : 0;
@@ -469,8 +504,8 @@ export function buildInteractiveHtmlDocument(
         pts.push({
           dateKey: b.dateKey,
           dateLabel: b.dateLabel,
-          realized: b.realized,
-          unrealized: b.unrealized,
+          realized: realizedDisp,
+          unrealized: unrealizedDisp,
           value: val,
           dailyChange: chg,
           dailyChangePct: chgPct,
@@ -521,17 +556,19 @@ export function buildInteractiveHtmlDocument(
       }
       var sortedDates = Object.keys(dates).sort();
       var latestDate = sortedDates[sortedDates.length - 1] || '';
+      var latestRate = getFxRateForDate(latestDate, state.currency);
+      var latestLimitRate = getLatestFx(state.currency);
       var consLatest = 0;
       for (var j = 0; j < DATA.records.length; j++) {
         var rec = DATA.records[j];
         if (rec.dateKey === latestDate && (statusFlt === 'ALL' || rec.status === statusFlt)) {
-          consLatest += rec.pnlToday;
+          consLatest += rec.pnlToday * latestRate;
         }
       }
       return entList.map(function (ent) {
         var s = computeSeries(ent, statusFlt);
         var latest = s[s.length - 1] || null;
-        var lim = getEntityLimit(ent);
+        var lim = getEntityLimit(ent) * latestLimitRate;
         var mdd = computeMdd(s, lim);
         var rem = 'No remarks recorded for this EOD.';
         for (var k = 0; k < DATA.records.length; k++) {
@@ -946,7 +983,7 @@ export function buildInteractiveHtmlDocument(
           cmp = a.entity.localeCompare(b.entity);
           if (cmp === 0) cmp = b.dateKey.localeCompare(a.dateKey);
         } else {
-          cmp = a.pnlToday - b.pnlToday;
+          cmp = (a.pnlToday * getFxRateForDate(a.dateKey, state.currency)) - (b.pnlToday * getFxRateForDate(b.dateKey, state.currency));
         }
         return state.sortAsc ? cmp : -cmp;
       });
@@ -962,34 +999,40 @@ export function buildInteractiveHtmlDocument(
       }
 
       tbody.innerHTML = rows.map(function (r) {
+        var rowRate = getFxRateForDate(r.dateKey, state.currency);
+        var convPnl = r.pnlToday * rowRate;
         var stCls = r.status === 'Realized' ? 'text-pos-deep' : 'text-slate';
-        var valCls = r.pnlToday < 0 ? 'text-neg' : '';
+        var valCls = convPnl < 0 ? 'text-neg' : '';
         return '<tr>' +
           '<td style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;white-space:nowrap;">' + esc(r.dateLabel) + '</td>' +
           '<td style="font-weight:600;white-space:nowrap;">' + esc(r.entity) + '</td>' +
           '<td style="white-space:nowrap;" class="' + stCls + '">' + esc(r.status) + '</td>' +
-          '<td style="text-align:right;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:600;white-space:nowrap;" class="' + valCls + '">' + esc(fmtCur(r.pnlToday, false)) + '</td>' +
+          '<td style="text-align:right;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:600;white-space:nowrap;" class="' + valCls + '">' + esc(fmtCur(convPnl, false)) + '</td>' +
           '<td style="color:#475569;">' + esc(r.remarks || '—') + '</td>' +
         '</tr>';
       }).join('');
     }
 
-    function gerlUsdVal() {
-      var myrRate = fxRate('MYR') || 4.45;
+    function gerlDisplayVal() {
+      var myrRate = getLatestFx('MYR') || 4.45;
       var myrAmt = (typeof DATA.gerlMyr === 'number' && DATA.gerlMyr > 0) ? DATA.gerlMyr : 17220000000;
-      return myrAmt / myrRate;
+      var gerlUsd = myrAmt / myrRate;
+      if (state.currency === 'MYR') return myrAmt;
+      if (state.currency === 'CAD') return gerlUsd * (getLatestFx('CAD') || 1.41);
+      return gerlUsd;
     }
 
     function renderAll() {
       var entities = computeEntities(state.statusFilter);
       var sumLimits = entities.reduce(function (acc, item) { return acc + item.mddLimit; }, 0);
-      var gerlUsd = gerlUsdVal();
-      var groupLimit = DATA.groupLimitMode === 'custom' ? DATA.customGroupLimit : sumLimits;
+      var latestLimitRate = getLatestFx(state.currency);
+      var gerlDisplay = gerlDisplayVal();
+      var groupLimit = DATA.groupLimitMode === 'custom' ? (DATA.customGroupLimit * latestLimitRate) : sumLimits;
       var activeSeries = computeSeries(state.selectedEntity, state.statusFilter);
-      var activeLimit = state.selectedEntity ? getEntityLimit(state.selectedEntity) : groupLimit;
+      var activeLimit = state.selectedEntity ? (getEntityLimit(state.selectedEntity) * latestLimitRate) : groupLimit;
       var mddMetrics = computeMdd(activeSeries, activeLimit);
-      var gerlUtilPct = gerlUsd > 0 ? (activeLimit / gerlUsd) * 100 : 0;
-      var gerlHeadroom = gerlUsd - activeLimit;
+      var gerlUtilPct = gerlDisplay > 0 ? (activeLimit / gerlDisplay) * 100 : 0;
+      var gerlHeadroom = gerlDisplay - activeLimit;
       var gerlStatus = healthStatus(gerlUtilPct);
       var activeLimName = limitName(state.selectedEntity);
       var activeLimFullName = limitFullName(state.selectedEntity);
@@ -1000,15 +1043,15 @@ export function buildInteractiveHtmlDocument(
       var biggestMover = entities.length ? entities.slice().sort(function (a, b) { return Math.abs(b.dailyChange) - Math.abs(a.dailyChange); })[0] : null;
       var mover = state.selectedEntity ? activeEnt : biggestMover;
 
-      var allocPct = gerlUsd > 0 ? (sumLimits / gerlUsd) * 100 : 0;
+      var allocPct = gerlDisplay > 0 ? (sumLimits / gerlDisplay) * 100 : 0;
       document.getElementById('gerl-pool-summary').innerHTML =
-        'Entity Limits: <strong style="color:#0F172A;">' + esc(fmtCur(sumLimits, true)) + '</strong> / GERL <strong style="color:#007A76;">' + esc(fmtCur(gerlUsd, true)) + '</strong> (' + allocPct.toFixed(1) + '%)';
+        'Aggregated EMR: <strong style="color:#0F172A;">' + esc(fmtCur(sumLimits, true)) + '</strong> / GERL <strong style="color:#007A76;">' + esc(fmtCur(gerlDisplay, true)) + '</strong> (' + allocPct.toFixed(1) + '%)';
 
       // Header metadata
       document.getElementById('hdr-sub').textContent =
         'Group Risk Exposure Analysis for Trading · ' + (state.selectedEntity || 'PETRONAS Group') + (latest ? ' · EOD ' + latest.dateLabel : '');
       document.getElementById('hdr-meta').textContent =
-        (state.currency === 'USD' ? 'USD Base' : (state.currency + ' (1 USD = ' + fxRate(state.currency).toFixed(2) + ')')) + ' · Saved ' + DATA.generatedAt;
+        (state.currency === 'USD' ? 'USD Base' : (state.currency + ' (Latest 1 USD = ' + latestLimitRate.toFixed(2) + ' · Historical FX)')) + ' · Saved ' + DATA.generatedAt;
       document.getElementById('btn-group-reset').style.display = state.selectedEntity ? 'inline-flex' : 'none';
       document.getElementById('btn-all-entities').style.display = state.selectedEntity ? 'inline-block' : 'none';
 
@@ -1038,7 +1081,7 @@ export function buildInteractiveHtmlDocument(
         '<div class="card kpi-card">' +
           '<div>' +
             '<div class="kpi-head"><span class="kpi-title">' + esc(state.selectedEntity ? state.selectedEntity + ' P&L' : 'Consolidated P&L') + '</span><span class="tabnum">' + esc(latest ? latest.dateLabel : '-') + '</span></div>' +
-            '<div class="kpi-val tabnum">' + esc(latest ? fmtCur(latest.value, false) : '0.00') + '</div>' +
+            '<div class="kpi-val tabnum" title="' + esc(latest ? fmtCur(latest.value, false) : '0.00') + '">' + esc(latest ? fmtCur(latest.value, true) : '0.00') + '</div>' +
           '</div>' +
           '<div class="kpi-sub tabnum">' +
             (latest ? '<span style="font-weight:600;" class="' + (chgPos ? 'text-pos' : 'text-neg') + '">' + esc(fmtSignedCur(latest.dailyChange, true)) + ' (' + esc(fmtPct(latest.dailyChangePct)) + ')</span><span class="text-muted">' + esc(prev ? 'vs ' + prev.dateLabel : 'DoD') + '</span>' : '') +
@@ -1059,7 +1102,7 @@ export function buildInteractiveHtmlDocument(
         '<div class="card kpi-card">' +
           '<div>' +
             '<div class="kpi-head"><span class="kpi-title">Max Drawdown</span><span class="tabnum" style="font-weight:600;color:#475569;">' + mddMetrics.maxDrawdownPct.toFixed(2) + '%</span></div>' +
-            '<div class="kpi-val tabnum text-neg">' + esc(fmtCur(mddMetrics.maxDrawdownAmount, false)) + '</div>' +
+            '<div class="kpi-val tabnum text-neg" title="' + esc(fmtCur(mddMetrics.maxDrawdownAmount, false)) + '">' + esc(fmtCur(mddMetrics.maxDrawdownAmount, true)) + '</div>' +
           '</div>' +
           '<div class="kpi-sub tabnum" style="color:#64748B;">Peak <strong style="color:#334155;">' + esc(mddMetrics.mddPeakDateLabel) + '</strong> → MDD <strong class="text-neg">' + esc(mddMetrics.maxDrawdownDateLabel) + '</strong></div>' +
         '</div>';
@@ -1068,24 +1111,24 @@ export function buildInteractiveHtmlDocument(
       var gerlMyrAmt = (typeof DATA.gerlMyr === 'number' && DATA.gerlMyr > 0) ? DATA.gerlMyr : 17220000000;
       document.getElementById('gauge-strip').innerHTML =
         '<div class="card gauge-card">' +
-          '<div class="kpi-head" style="padding-bottom:8px;border-bottom:1px solid #F1F5F9;"><span class="kpi-title">' + esc(activeLimName) + ' Utilization</span><span style="font-weight:600;" class="' + hClass + '">' + esc(hLabel) + '</span></div>' +
+          '<div class="kpi-head" style="padding-bottom:8px;border-bottom:1px solid #F1F5F9;"><span class="kpi-title">' + esc(state.selectedEntity ? (activeLimName + ' Utilization') : 'MDD Utilization vs Aggregated EMR') + '</span><span style="font-weight:600;" class="' + hClass + '">' + esc(hLabel) + '</span></div>' +
           '<div class="gauge-body">' +
             '<div style="flex-shrink:0;">' + renderSpeedometerSvg(mddMetrics.utilizationPct, mddMetrics.healthStatus, mddMetrics.mddLimit) + '</div>' +
             '<div class="gauge-stats tabnum">' +
               '<div class="gauge-stat-row"><span style="color:#64748B;">Observed MDD</span><strong class="text-neg">' + esc(fmtCur(mddMetrics.maxDrawdownAmount, true)) + '</strong></div>' +
-              '<div class="gauge-stat-row"><span style="color:#64748B;">' + esc(state.selectedEntity ? activeLimFullName : 'Group MDD Limit') + '</span><strong>' + esc(fmtCur(mddMetrics.mddLimit, true)) + '</strong></div>' +
+              '<div class="gauge-stat-row"><span style="color:#64748B;">' + esc(state.selectedEntity ? activeLimFullName : 'Aggregated EMR') + '</span><strong>' + esc(fmtCur(mddMetrics.mddLimit, true)) + '</strong></div>' +
               '<div class="gauge-stat-row" style="padding-top:8px;border-top:1px solid #F1F5F9;"><span style="color:#64748B;">Legroom</span><strong class="' + (mddMetrics.remainingLegroom < 0 ? 'text-neg' : 'text-pos-deep') + '">' + esc(fmtCur(mddMetrics.remainingLegroom, true)) + '</strong></div>' +
             '</div>' +
           '</div>' +
         '</div>' +
 
         '<div class="card gauge-card">' +
-          '<div class="kpi-head" style="padding-bottom:8px;border-bottom:1px solid #F1F5F9;"><span class="kpi-title">' + esc(state.selectedEntity ? activeLimFullName + ' vs GERL' : 'MDD Limits vs GERL') + '</span><span style="font-weight:600;" class="' + gClass + '">' + esc(gLabel) + '</span></div>' +
+          '<div class="kpi-head" style="padding-bottom:8px;border-bottom:1px solid #F1F5F9;"><span class="kpi-title">' + esc(state.selectedEntity ? (activeLimFullName + ' vs GERL') : 'Aggregated EMR vs GERL') + '</span><span style="font-weight:600;" class="' + gClass + '">' + esc(gLabel) + '</span></div>' +
           '<div class="gauge-body">' +
-            '<div style="flex-shrink:0;">' + renderSpeedometerSvg(gerlUtilPct, gerlStatus, gerlUsd) + '</div>' +
+            '<div style="flex-shrink:0;">' + renderSpeedometerSvg(gerlUtilPct, gerlStatus, gerlDisplay) + '</div>' +
             '<div class="gauge-stats tabnum">' +
-              '<div class="gauge-stat-row"><span style="color:#64748B;">' + esc(state.selectedEntity ? activeLimFullName : 'Total MDD Limits') + '</span><strong>' + esc(fmtCur(activeLimit, true)) + '</strong></div>' +
-              '<div class="gauge-stat-row"><span style="color:#64748B;">GERL (RM ' + (gerlMyrAmt / 1e9).toFixed(2) + 'B)</span><strong class="text-pos-deep">' + esc(fmtCur(gerlUsd, true)) + '</strong></div>' +
+              '<div class="gauge-stat-row"><span style="color:#64748B;">' + esc(state.selectedEntity ? activeLimFullName : 'Aggregated EMR') + '</span><strong>' + esc(fmtCur(activeLimit, true)) + '</strong></div>' +
+              '<div class="gauge-stat-row"><span style="color:#64748B;">GERL (RM ' + (gerlMyrAmt / 1e9).toFixed(2) + 'B)</span><strong class="text-pos-deep">' + esc(fmtCur(gerlDisplay, true)) + '</strong></div>' +
               '<div class="gauge-stat-row" style="padding-top:8px;border-top:1px solid #F1F5F9;"><span style="color:#64748B;">GERL Headroom</span><strong class="' + (gerlHeadroom < 0 ? 'text-neg' : 'text-slate') + '">' + esc(fmtCur(gerlHeadroom, true)) + '</strong></div>' +
             '</div>' +
           '</div>' +

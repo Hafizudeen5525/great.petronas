@@ -1,4 +1,4 @@
-import { PnlRecord, SpotPriceColumn, SpotPriceRow } from '../types/pnl';
+import { HistoricalFxRow, PnlRecord, SpotPriceColumn, SpotPriceRow } from '../types/pnl';
 
 interface DailySeed {
   dateKey: string;
@@ -559,3 +559,47 @@ function generateSimulatedPriceRows(): SpotPriceRow[] {
 }
 
 export const DEFAULT_SAMPLE_PRICE_ROWS: SpotPriceRow[] = generateSimulatedPriceRows();
+
+function generateSimulatedFxRows(): HistoricalFxRow[] {
+  const days = getBusinessDays(2026, 7, 3, 2026, 11, 4); // 03 Aug 2026 .. 04 Dec 2026
+  const n = days.length;
+
+  return days.map((day, idx) => {
+    if (day.dateKey === '2026-12-02') {
+      return { id: `fx-${day.dateKey}`, dateKey: day.dateKey, dateLabel: day.dateLabel, MYR: 4.44, CAD: 1.40 };
+    }
+    if (day.dateKey === '2026-12-03') {
+      return { id: `fx-${day.dateKey}`, dateKey: day.dateKey, dateLabel: day.dateLabel, MYR: 4.46, CAD: 1.41 };
+    }
+    if (day.dateKey === '2026-12-04') {
+      return { id: `fx-${day.dateKey}`, dateKey: day.dateKey, dateLabel: day.dateLabel, MYR: 4.45, CAD: 1.41 };
+    }
+
+    const t = n > 1 ? idx / (n - 1) : 1;
+    const damp = Math.sin(Math.PI * t);
+
+    const myr = round2(
+      4.34 +
+        0.11 * t +
+        0.045 * gaussianBump(t, 0.58, 0.18) +
+        0.025 * Math.sin(idx * 0.55) * damp
+    );
+
+    const cad = round2(
+      1.37 +
+        0.04 * t +
+        0.018 * gaussianBump(t, 0.62, 0.2) +
+        0.01 * Math.cos(idx * 0.48) * damp
+    );
+
+    return {
+      id: `fx-${day.dateKey}`,
+      dateKey: day.dateKey,
+      dateLabel: day.dateLabel,
+      MYR: myr,
+      CAD: cad,
+    };
+  });
+}
+
+export const DEFAULT_SAMPLE_FX_ROWS: HistoricalFxRow[] = generateSimulatedFxRows();
