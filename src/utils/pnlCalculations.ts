@@ -101,6 +101,62 @@ export const CURRENCY_META: Record<
   CAD: { code: 'CAD', symbol: 'C$', label: 'Canadian Dollar' },
 };
 
+export function normalizeCurrencyUnit(
+  raw: unknown,
+  fallback: CurrencyCode = 'USD'
+): CurrencyCode {
+  const text = String(raw ?? '').trim().toUpperCase();
+  if (!text) return fallback;
+  if (text === 'MYR' || text === 'RM' || text.includes('MYR') || text.includes('RINGGIT')) {
+    return 'MYR';
+  }
+  if (text === 'CAD' || text.startsWith('C$') || text.includes('CAD')) {
+    return 'CAD';
+  }
+  if (text === 'USD' || text === 'US$' || text === '$' || text.includes('USD')) {
+    return 'USD';
+  }
+  return fallback;
+}
+
+export function convertAmountWithRates(
+  amount: number,
+  fromUnit: CurrencyCode = 'USD',
+  toCurrency: CurrencyCode = 'USD',
+  fxRates: FxRates = DEFAULT_FX_RATES
+): number {
+  if (fromUnit === toCurrency) return amount;
+  const fromRate =
+    fromUnit === 'USD' ? 1 : fxRates[fromUnit] > 0 ? fxRates[fromUnit] : DEFAULT_FX_RATES[fromUnit];
+  const toRate =
+    toCurrency === 'USD'
+      ? 1
+      : fxRates[toCurrency] > 0
+        ? fxRates[toCurrency]
+        : DEFAULT_FX_RATES[toCurrency];
+  return (amount / fromRate) * toRate;
+}
+
+export function convertRecordAmountForDate(
+  amount: number,
+  fromUnit: CurrencyCode = 'USD',
+  toCurrency: CurrencyCode = 'USD',
+  dateKey: string,
+  fallbackFxRates: FxRates = DEFAULT_FX_RATES,
+  historicalFxRows: HistoricalFxRow[] = []
+): number {
+  if (fromUnit === toCurrency) return amount;
+  const fromRate =
+    fromUnit === 'USD'
+      ? 1
+      : getFxRateForDate(dateKey, fromUnit, fallbackFxRates, historicalFxRows);
+  const toRate =
+    toCurrency === 'USD'
+      ? 1
+      : getFxRateForDate(dateKey, toCurrency, fallbackFxRates, historicalFxRows);
+  return (amount / fromRate) * toRate;
+}
+
 export function gerlMyrToUsd(
   gerlMyr: number,
   fxRates: FxRates = DEFAULT_FX_RATES
@@ -275,10 +331,20 @@ export function computeDailySeries(
       unrealized: 0,
     };
 
+    const rowUnit: CurrencyCode = row.unit ?? 'USD';
+    const convertedVal = convertRecordAmountForDate(
+      row.pnlToday,
+      rowUnit,
+      currency,
+      row.dateKey,
+      fallbackFxRates,
+      historicalFxRows
+    );
+
     if (row.status === 'Realized') {
-      existing.realized += row.pnlToday;
+      existing.realized += convertedVal;
     } else {
-      existing.unrealized += row.pnlToday;
+      existing.unrealized += convertedVal;
     }
     byDate.set(row.dateKey, existing);
   }
@@ -293,9 +359,8 @@ export function computeDailySeries(
   for (let i = 0; i < sortedKeys.length; i++) {
     const dateKey = sortedKeys[i];
     const bucket = byDate.get(dateKey)!;
-    const fxRate = getFxRateForDate(dateKey, currency, fallbackFxRates, historicalFxRows);
-    const realized = bucket.realized * fxRate;
-    const unrealized = bucket.unrealized * fxRate;
+    const realized = bucket.realized;
+    const unrealized = bucket.unrealized;
     const value =
       statusFilter === 'Realized'
         ? realized
@@ -395,28 +460,30 @@ export function computeEntitySummaries(
   entityLimits: Record<string, number> = {},
   currency: CurrencyCode = 'USD',
   fallbackFxRates: FxRates = DEFAULT_FX_RATES,
-  historicalFxRows: HistoricalFxRow[] = []
+  historicalFxRows: HistoricalFxRow[] = [],
+  entityLimitUnits: Record<string, CurrencyCode> = {}
 ): EntitySummary[] {
   const entities = Array.from(new Set(records.map((r) => r.entity)));
   const globalDates = Array.from(new Set(records.map((r) => r.dateKey))).sort((a, b) =>
     a.localeCompare(b)
   );
   const latestGlobalDate = globalDates[globalDates.length - 1] ?? '';
-  const latestGlobalRate = getFxRateForDate(
-    latestGlobalDate,
-    currency,
-    fallbackFxRates,
-    historicalFxRows
-  );
   const latestFx = getLatestFxRates(historicalFxRows, fallbackFxRates);
 
-  const consolidatedLatest =
-    records
-      .filter((r) => r.dateKey === latestGlobalDate)
-      .reduce((acc, r) => {
-        if (statusFilter !== 'ALL' && r.status !== statusFilter) return acc;
-        return acc + r.pnlToday;
-      }, 0) * latestGlobalRate;
+  const consolidatedLatest = records
+    .filter((r) => r.dateKey === latestGlobalDate)
+    .reduce((acc, r) => {
+      if (statusFilter !== 'ALL' && r.status !== statusFilter) return acc;
+      const converted = convertRecordAmountForDate(
+        r.pnlToday,
+        r.unit ?? 'USD',
+        currency,
+        r.dateKey,
+        fallbackFxRates,
+        historicalFxRows
+      );
+      return acc + converted;
+    }, 0);
 
   const summaries: EntitySummary[] = entities.map((entity) => {
     const series = computeDailySeries(
@@ -430,8 +497,9 @@ export function computeEntitySummaries(
     const latest = series[series.length - 1];
     const prev = series.length >= 2 ? series[series.length - 2] : null;
 
-    const mddLimitUsd = entityLimits[entity] ?? getDefaultEntityLimit(entity);
-    const mddLimit = convertCurrency(mddLimitUsd, currency, latestFx);
+    const rawLimit = entityLimits[entity] ?? getDefaultEntityLimit(entity);
+    const limitUnit = entityLimitUnits[entity] ?? 'USD';
+    const mddLimit = convertAmountWithRates(rawLimit, limitUnit, currency, latestFx);
     const mddMetrics = computeMddUtilization(series, mddLimit);
 
     const entityLatestRows = records.filter(

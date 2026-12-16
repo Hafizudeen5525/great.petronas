@@ -10,6 +10,7 @@ import {
 import {
   DEFAULT_FX_RATES,
   UNIT_FX_RATES,
+  convertRecordAmountForDate,
   formatCurrency,
   getFxRateForDate,
 } from '../utils/pnlCalculations';
@@ -45,11 +46,13 @@ export const EntityLedgerTable: React.FC<EntityLedgerTableProps> = ({
         if (selectedEntity && r.entity !== selectedEntity) return false;
         if (statusFilter !== 'ALL' && r.status !== statusFilter) return false;
         if (q) {
+          const rowUnit = (r.unit ?? 'USD').toLowerCase();
           const matches =
             r.entity.toLowerCase().includes(q) ||
             r.dateLabel.toLowerCase().includes(q) ||
             r.remarks.toLowerCase().includes(q) ||
-            r.status.toLowerCase().includes(q);
+            r.status.toLowerCase().includes(q) ||
+            rowUnit.includes(q);
           if (!matches) return false;
         }
         return true;
@@ -63,9 +66,23 @@ export const EntityLedgerTable: React.FC<EntityLedgerTableProps> = ({
           cmp = a.entity.localeCompare(b.entity);
           if (cmp === 0) cmp = b.dateKey.localeCompare(a.dateKey);
         } else {
-          const rateA = getFxRateForDate(a.dateKey, currency, fxRates, historicalFxRows);
-          const rateB = getFxRateForDate(b.dateKey, currency, fxRates, historicalFxRows);
-          cmp = a.pnlToday * rateA - b.pnlToday * rateB;
+          const valA = convertRecordAmountForDate(
+            a.pnlToday,
+            a.unit ?? 'USD',
+            currency,
+            a.dateKey,
+            fxRates,
+            historicalFxRows
+          );
+          const valB = convertRecordAmountForDate(
+            b.pnlToday,
+            b.unit ?? 'USD',
+            currency,
+            b.dateKey,
+            fxRates,
+            historicalFxRows
+          );
+          cmp = valA - valB;
         }
         return sortAsc ? cmp : -cmp;
       });
@@ -150,25 +167,41 @@ export const EntityLedgerTable: React.FC<EntityLedgerTableProps> = ({
                   <ArrowUpDown className="w-3 h-3" />
                 </button>
               </th>
+              <th className="py-2.5 px-4 whitespace-nowrap">Unit</th>
               <th className="py-2.5 px-4">Remarks</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 text-xs">
             {filteredRows.length === 0 ? (
               <tr>
-                <td colSpan={5} className="py-10 text-center text-slate-500">
+                <td colSpan={6} className="py-10 text-center text-slate-500">
                   No ledger rows match your active filter.
                 </td>
               </tr>
             ) : (
               filteredRows.map((row) => {
-                const rowRate = getFxRateForDate(
-                  row.dateKey,
+                const rowUnit: CurrencyCode = row.unit ?? 'USD';
+                const convertedPnl = convertRecordAmountForDate(
+                  row.pnlToday,
+                  rowUnit,
                   currency,
+                  row.dateKey,
                   fxRates,
                   historicalFxRows
                 );
-                const convertedPnl = row.pnlToday * rowRate;
+                const fromRate =
+                  rowUnit === 'USD'
+                    ? 1
+                    : getFxRateForDate(row.dateKey, rowUnit, fxRates, historicalFxRows);
+                const toRate =
+                  currency === 'USD'
+                    ? 1
+                    : getFxRateForDate(row.dateKey, currency, fxRates, historicalFxRows);
+                const tooltipText =
+                  rowUnit !== currency
+                    ? `Reported: ${formatCurrency(row.pnlToday, false, rowUnit, UNIT_FX_RATES)} (${rowUnit}) · FX ${fromRate.toFixed(4)} → ${toRate.toFixed(4)}`
+                    : undefined;
+
                 return (
                   <tr key={row.id} className="hover:bg-[#E6F6F5]/30 transition-colors">
                     <td className="py-2.5 px-4 font-mono text-slate-700 whitespace-nowrap tabular-nums">
@@ -189,16 +222,15 @@ export const EntityLedgerTable: React.FC<EntityLedgerTableProps> = ({
                       </span>
                     </td>
                     <td
-                      title={
-                        currency !== 'USD'
-                          ? `1 USD = ${rowRate.toFixed(4)} ${currency}`
-                          : undefined
-                      }
+                      title={tooltipText}
                       className={`py-2.5 px-4 font-mono text-right whitespace-nowrap tabular-nums font-medium ${
                         convertedPnl < 0 ? 'text-red-600' : 'text-slate-900'
                       }`}
                     >
                       {formatCurrency(convertedPnl, false, currency, UNIT_FX_RATES)}
+                    </td>
+                    <td className="py-2.5 px-4 whitespace-nowrap font-semibold text-slate-500">
+                      {rowUnit}
                     </td>
                     <td className="py-2.5 px-4 text-slate-600">
                       {row.remarks || '—'}

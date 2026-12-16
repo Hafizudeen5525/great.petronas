@@ -20,14 +20,17 @@ export interface InteractiveHtmlReportInput {
   priceRows: SpotPriceRow[];
   historicalFxRows: HistoricalFxRow[];
   entityLimits: Record<string, number>;
+  entityLimitUnits?: Record<string, CurrencyCode>;
   groupLimitMode: GroupLimitMode;
   customGroupLimit: number;
+  customGroupLimitUnit?: CurrencyCode;
   gerlMyr: number;
   customRemarks: Record<string, string>;
   fxRates: FxRates;
   currency: CurrencyCode;
   statusFilter: StatusFilter;
   selectedEntity: string | null;
+  chartView?: 'preservation' | 'drawdown';
   latestDateKey?: string;
 }
 
@@ -49,16 +52,19 @@ export function buildInteractiveHtmlDocument(
     priceRows: input.priceRows,
     historicalFxRows: input.historicalFxRows || [],
     entityLimits: input.entityLimits,
+    entityLimitUnits: input.entityLimitUnits || {},
     defaultLimits: DEFAULT_ENTITY_MDD_LIMITS,
     fallbackLimit: FALLBACK_ENTITY_MDD_LIMIT,
     groupLimitMode: input.groupLimitMode,
     customGroupLimit: input.customGroupLimit,
+    customGroupLimitUnit: input.customGroupLimitUnit || 'USD',
     gerlMyr: input.gerlMyr || DEFAULT_GERL_MYR,
     customRemarks: input.customRemarks || {},
     fxRates: input.fxRates,
     currency: input.currency,
     statusFilter: input.statusFilter,
     selectedEntity: input.selectedEntity,
+    chartView: input.chartView || 'preservation',
     generatedAt: new Date().toLocaleDateString('en-GB', {
       day: '2-digit',
       month: 'short',
@@ -109,15 +115,13 @@ export function buildInteractiveHtmlDocument(
 
   /* KPI & Speedometer Grids */
   .kpi-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
-  .gauge-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-  @media (max-width: 900px) { .kpi-grid, .gauge-grid { grid-template-columns: 1fr; } }
+  .gauge-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
+  @media (max-width: 1024px) { .kpi-grid, .gauge-grid { grid-template-columns: 1fr; } }
 
   .kpi-card { padding: 18px 20px; display: flex; flex-direction: column; justify-content: space-between; min-height: 132px; }
-  .gauge-card { padding: 16px 20px; }
-  .gauge-body { margin-top: 10px; display: flex; align-items: center; gap: 18px; }
-  @media (max-width: 560px) { .gauge-body { flex-direction: column; align-items: stretch; } }
-  .gauge-stats { flex: 1; min-width: 0; border-left: 1px solid #F1F5F9; padding-left: 16px; display: flex; flex-direction: column; gap: 9px; font-size: 12px; }
-  @media (max-width: 560px) { .gauge-stats { border-left: 0; padding-left: 0; border-top: 1px solid #F1F5F9; padding-top: 10px; } }
+  .gauge-card { padding: 16px 20px; display: flex; flex-direction: column; justify-content: space-between; }
+  .gauge-body { margin-top: 10px; display: flex; flex-direction: column; align-items: stretch; gap: 12px; }
+  .gauge-stats { flex: 1; min-width: 0; border-top: 1px solid #F1F5F9; padding-top: 10px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; }
   .gauge-stat-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
   .kpi-head { display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: #64748B; }
   .kpi-title { font-weight: 600; color: #334155; }
@@ -274,13 +278,17 @@ export function buildInteractiveHtmlDocument(
       <div class="chart-head">
         <div>
           <h2 class="chart-title">
-            <span>Historical P&amp;L &amp; Drawdown</span>
+            <span id="chart-main-title">MDD Hard Limit &amp; Profit Preservation</span>
             <span style="color:#CBD5E1;">·</span>
             <span class="text-pos-deep" id="chart-scope-label">PETRONAS Group</span>
           </h2>
           <div class="chart-sub tabnum" id="chart-mdd-sub"></div>
         </div>
         <div class="chart-controls">
+          <div class="seg-light" id="chartview-switch" role="group" aria-label="Chart View Mode">
+            <button type="button" data-view="preservation">Profit Preservation</button>
+            <button type="button" data-view="drawdown">Drawdown Split</button>
+          </div>
           <div class="seg-light" id="status-switch" role="group" aria-label="P&L Status Filter">
             <button type="button" data-status="ALL">Total P&amp;L</button>
             <button type="button" data-status="Realized">Realized</button>
@@ -295,20 +303,33 @@ export function buildInteractiveHtmlDocument(
 
       <div class="chart-wrap" id="chart-container">
         <div class="chart-tooltip tabnum" id="chart-tooltip"></div>
-        <div class="chart-legend-row">
-          <span style="font-weight:600;color:#64748B;">P&amp;L</span>
-          <span style="display:inline-flex;gap:14px;">
-            <span><span style="display:inline-block;width:12px;height:2px;background:#00A19C;vertical-align:middle;margin-right:4px;"></span>P&amp;L</span>
-            <span><span style="display:inline-block;width:12px;border-top:1.5px dashed #94A3B8;vertical-align:middle;margin-right:4px;"></span>High-Water Mark</span>
-          </span>
-        </div>
-        <svg id="svg-pnl" viewBox="0 0 960 236" style="width:100%;height:auto;overflow:visible;display:block;"></svg>
 
-        <div class="chart-legend-row" style="margin-top:6px;">
-          <span style="font-weight:600;color:#64748B;" id="dd-axis-title">Drawdown (Value)</span>
-          <span id="dd-limit-legend" class="text-warn tabnum" style="font-weight:600;"></span>
+        <div id="chart-pres-pane">
+          <svg id="svg-pres" viewBox="0 0 960 344" style="width:100%;height:auto;overflow:visible;display:block;"></svg>
+          <div style="margin-top:8px;padding-top:10px;border-top:1px solid #F1F5F9;display:flex;flex-wrap:wrap;justify-content:center;gap:12px 24px;font-size:12px;color:#334155;font-weight:500;">
+            <span><span style="display:inline-block;width:18px;height:2.5px;background:#1D5B9B;vertical-align:middle;margin-right:7px;border-radius:2px;"></span>MTM</span>
+            <span><span style="display:inline-block;width:18px;height:2px;background:#DC2626;vertical-align:middle;margin-right:7px;border-radius:2px;"></span>MDD breach point</span>
+            <span><span style="display:inline-block;width:14px;height:11px;background:rgba(16,185,129,0.2);border:1px solid rgba(16,185,129,0.55);vertical-align:middle;margin-right:7px;border-radius:2px;"></span>Profit Preservation Area</span>
+            <span><span style="display:inline-block;width:18px;height:2px;background:#F59E0B;vertical-align:middle;margin-right:7px;border-radius:2px;"></span>Max loss breach point</span>
+          </div>
         </div>
-        <svg id="svg-dd" viewBox="0 0 960 148" style="width:100%;height:auto;overflow:visible;display:block;"></svg>
+
+        <div id="chart-split-pane" style="display:none;">
+          <div class="chart-legend-row">
+            <span style="font-weight:600;color:#64748B;">P&amp;L</span>
+            <span style="display:inline-flex;gap:14px;">
+              <span><span style="display:inline-block;width:12px;height:2px;background:#00A19C;vertical-align:middle;margin-right:4px;"></span>P&amp;L</span>
+              <span><span style="display:inline-block;width:12px;border-top:1.5px dashed #94A3B8;vertical-align:middle;margin-right:4px;"></span>High-Water Mark</span>
+            </span>
+          </div>
+          <svg id="svg-pnl" viewBox="0 0 960 236" style="width:100%;height:auto;overflow:visible;display:block;"></svg>
+
+          <div class="chart-legend-row" style="margin-top:6px;">
+            <span style="font-weight:600;color:#64748B;" id="dd-axis-title">Drawdown (Value)</span>
+            <span id="dd-limit-legend" class="text-warn tabnum" style="font-weight:600;"></span>
+          </div>
+          <svg id="svg-dd" viewBox="0 0 960 148" style="width:100%;height:auto;overflow:visible;display:block;"></svg>
+        </div>
       </div>
     </section>
 
@@ -341,6 +362,7 @@ export function buildInteractiveHtmlDocument(
               <th><button type="button" data-sort="entity">Trading Entity ⇅</button></th>
               <th>Status</th>
               <th style="text-align:right;"><button type="button" data-sort="pnl" id="th-pnl-cur">P&amp;L Today (USD) ⇅</button></th>
+              <th>Unit</th>
               <th>Remarks</th>
             </tr>
           </thead>
@@ -359,6 +381,7 @@ export function buildInteractiveHtmlDocument(
       currency: DATA.currency || 'USD',
       statusFilter: DATA.statusFilter || 'ALL',
       selectedEntity: DATA.selectedEntity || null,
+      chartView: DATA.chartView || 'preservation',
       drawdownUnit: 'abs',
       hoverIndex: null,
       ledgerQuery: '',
@@ -421,6 +444,22 @@ export function buildInteractiveHtmlDocument(
       return (typeof rate === 'number' && rate > 0) ? rate : fxRate(cur);
     }
 
+    function convertAmountForDate(amount, fromUnit, toCur, dateKey) {
+      var src = fromUnit || 'USD';
+      if (src === toCur) return amount;
+      var fromR = src === 'USD' ? 1 : getFxRateForDate(dateKey, src);
+      var toR = toCur === 'USD' ? 1 : getFxRateForDate(dateKey, toCur);
+      return (amount / fromR) * toR;
+    }
+
+    function convertLatestAmount(amount, fromUnit, toCur) {
+      var src = fromUnit || 'USD';
+      if (src === toCur) return amount;
+      var fromR = src === 'USD' ? 1 : getLatestFx(src);
+      var toR = toCur === 'USD' ? 1 : getLatestFx(toCur);
+      return (amount / fromR) * toR;
+    }
+
     function fmtCur(v, compact) {
       var cur = state.currency;
       var abs = Math.abs(v);
@@ -465,6 +504,10 @@ export function buildInteractiveHtmlDocument(
       return DATA.fallbackLimit || 30000000;
     }
 
+    function getEntityLimitUnit(ent) {
+      return (DATA.entityLimitUnits && DATA.entityLimitUnits[ent]) ? DATA.entityLimitUnits[ent] : 'USD';
+    }
+
     function healthStatus(pct) {
       if (pct >= 100) return 'breach';
       if (pct >= 75) return 'warning';
@@ -479,17 +522,17 @@ export function buildInteractiveHtmlDocument(
         if (!map[r.dateKey]) {
           map[r.dateKey] = { dateKey: r.dateKey, dateLabel: r.dateLabel, realized: 0, unrealized: 0 };
         }
-        if (r.status === 'Realized') map[r.dateKey].realized += r.pnlToday;
-        else map[r.dateKey].unrealized += r.pnlToday;
+        var conv = convertAmountForDate(r.pnlToday, r.unit || 'USD', state.currency, r.dateKey);
+        if (r.status === 'Realized') map[r.dateKey].realized += conv;
+        else map[r.dateKey].unrealized += conv;
       }
       var keys = Object.keys(map).sort();
       var pts = [];
       var peak = -Infinity, peakKey = '', peakLbl = '';
       for (var k = 0; k < keys.length; k++) {
         var b = map[keys[k]];
-        var rate = getFxRateForDate(b.dateKey, state.currency);
-        var realizedDisp = b.realized * rate;
-        var unrealizedDisp = b.unrealized * rate;
+        var realizedDisp = b.realized;
+        var unrealizedDisp = b.unrealized;
         var val = statusFlt === 'Realized' ? realizedDisp : (statusFlt === 'Unrealized' ? unrealizedDisp : realizedDisp + unrealizedDisp);
         var prev = k > 0 ? pts[k - 1].value : null;
         var chg = prev !== null ? val - prev : 0;
@@ -524,6 +567,7 @@ export function buildInteractiveHtmlDocument(
         return {
           mddLimit: limit, maxDrawdownAmount: 0, maxDrawdownPct: 0,
           maxDrawdownDateLabel: '-', mddPeakDateLabel: '-', mddPeakValue: 0,
+          currentDrawdownAmount: 0, currentDrawdownPct: 0,
           utilizationPct: 0, remainingLegroom: limit, healthStatus: 'within'
         };
       }
@@ -531,6 +575,7 @@ export function buildInteractiveHtmlDocument(
       for (var i = 1; i < series.length; i++) {
         if (series[i].drawdownAmount < worst.drawdownAmount) worst = series[i];
       }
+      var latestPt = series[series.length - 1];
       var absMax = Math.abs(worst.drawdownAmount);
       var safeLim = limit > 0 ? limit : 0;
       var util = safeLim > 0 ? (absMax / safeLim) * 100 : 0;
@@ -541,6 +586,8 @@ export function buildInteractiveHtmlDocument(
         maxDrawdownDateLabel: worst.dateLabel,
         mddPeakDateLabel: worst.runningPeakDateLabel,
         mddPeakValue: worst.runningPeak,
+        currentDrawdownAmount: latestPt.drawdownAmount,
+        currentDrawdownPct: latestPt.drawdownPct,
         utilizationPct: util,
         remainingLegroom: safeLim - absMax,
         healthStatus: healthStatus(util)
@@ -556,19 +603,17 @@ export function buildInteractiveHtmlDocument(
       }
       var sortedDates = Object.keys(dates).sort();
       var latestDate = sortedDates[sortedDates.length - 1] || '';
-      var latestRate = getFxRateForDate(latestDate, state.currency);
-      var latestLimitRate = getLatestFx(state.currency);
       var consLatest = 0;
       for (var j = 0; j < DATA.records.length; j++) {
         var rec = DATA.records[j];
         if (rec.dateKey === latestDate && (statusFlt === 'ALL' || rec.status === statusFlt)) {
-          consLatest += rec.pnlToday * latestRate;
+          consLatest += convertAmountForDate(rec.pnlToday, rec.unit || 'USD', state.currency, rec.dateKey);
         }
       }
       return entList.map(function (ent) {
         var s = computeSeries(ent, statusFlt);
         var latest = s[s.length - 1] || null;
-        var lim = getEntityLimit(ent) * latestLimitRate;
+        var lim = convertLatestAmount(getEntityLimit(ent), getEntityLimitUnit(ent), state.currency);
         var mdd = computeMdd(s, lim);
         var rem = 'No remarks recorded for this EOD.';
         for (var k = 0; k < DATA.records.length; k++) {
@@ -654,10 +699,17 @@ export function buildInteractiveHtmlDocument(
     var activeChartGeom = null;
 
     function renderCharts(series, mddLimit, mddMetrics) {
-      var W = 960, PH = 236, DH = 148, PL = 76, PR = 24, PT = 24, PB = 24, DPT = 14, DPB = 30;
-      var pW = W - PL - PR, pH = PH - PT - PB, dH = DH - DPT - DPB;
+      var W = 960, PRES_H = 344, PH = 236, DH = 148, PL = 76, PR = 24, PT = 28, PB = 30, SPT = 24, SPB = 24, DPT = 14, DPB = 30;
+      var pW = W - PL - PR, presH = PRES_H - PT - PB, pH = PH - SPT - SPB, dH = DH - DPT - DPB;
+      var isPres = state.chartView === 'preservation';
 
+      document.getElementById('chart-main-title').textContent = isPres
+        ? 'MDD Hard Limit & Profit Preservation'
+        : 'Historical P&L & Drawdown';
       document.getElementById('chart-scope-label').textContent = state.selectedEntity || 'PETRONAS Group';
+      document.getElementById('chart-pres-pane').style.display = isPres ? 'block' : 'none';
+      document.getElementById('chart-split-pane').style.display = isPres ? 'none' : 'block';
+      document.getElementById('ddunit-switch').style.display = isPres ? 'none' : 'inline-flex';
       document.getElementById('dd-axis-title').textContent = 'Drawdown (' + (state.drawdownUnit === 'pct' ? '%' : 'Value') + ')';
       document.getElementById('dd-limit-legend').textContent =
         (state.drawdownUnit === 'abs' && mddLimit > 0) ? ('-- ' + limitFullName(state.selectedEntity) + ' (-' + fmtCur(mddLimit, true) + ')') : '';
@@ -665,6 +717,7 @@ export function buildInteractiveHtmlDocument(
       var ddSubEl = document.getElementById('chart-mdd-sub');
       if (!series.length) {
         ddSubEl.textContent = '';
+        document.getElementById('svg-pres').innerHTML = '';
         document.getElementById('svg-pnl').innerHTML = '';
         document.getElementById('svg-dd').innerHTML = '';
         activeChartGeom = null;
@@ -672,8 +725,10 @@ export function buildInteractiveHtmlDocument(
       }
 
       var worstIdx = 0;
+      var bestIdx = 0;
       for (var i = 1; i < series.length; i++) {
         if (series[i].drawdownAmount < series[worstIdx].drawdownAmount) worstIdx = i;
+        if (series[i].value >= series[bestIdx].value) bestIdx = i;
       }
       var worst = series[worstIdx];
       var peakIdx = -1;
@@ -685,6 +740,102 @@ export function buildInteractiveHtmlDocument(
       ddSubEl.innerHTML =
         'Peak before MDD: <strong style="color:#0F172A;">' + esc(worst.runningPeakDateLabel) + '</strong> (' + esc(fmtCur(worst.runningPeak, true)) + ') &nbsp;·&nbsp; ' +
         'MDD Reached: <strong style="color:#DC2626;">' + esc(worst.dateLabel) + '</strong> (' + esc(fmtCur(worst.drawdownAmount, true)) + ' / ' + worst.drawdownPct.toFixed(2) + '%)';
+
+      function gx(idx) { return series.length === 1 ? PL + pW / 2 : PL + (idx / (series.length - 1)) * pW; }
+
+      if (isPres) {
+        var safeLim = Math.max(0, mddLimit);
+        var minP = Infinity, maxP = -Infinity;
+        for (var k = 0; k < series.length; k++) {
+          var brVal = series[k].runningPeak - safeLim;
+          minP = Math.min(minP, series[k].value, brVal);
+          maxP = Math.max(maxP, series[k].value, series[k].runningPeak);
+        }
+        var spanP = (maxP - minP) || Math.abs(maxP) * 0.1 || 1000000;
+        var maxLossVal = -safeLim;
+        var includeMaxLoss = safeLim > 0 && (minP - maxLossVal <= spanP * 0.85);
+        if (includeMaxLoss) minP = Math.min(minP, maxLossVal);
+        if (minP === maxP) {
+          var padS = Math.abs(minP) * 0.08 || 1000000;
+          minP -= padS; maxP += padS;
+        } else {
+          var padT = (maxP - minP) * 0.14;
+          var padB = (maxP - minP) * (includeMaxLoss ? 0.1 : 0.15);
+          minP -= padB; maxP += padT;
+        }
+        function gpy(v) { return PT + presH - ((v - minP) / (maxP - minP)) * presH; }
+
+        var pPts = series.map(function (d, idx) {
+          var bl = d.runningPeak - safeLim;
+          return {
+            x: gx(idx),
+            y: gpy(d.value),
+            peakY: gpy(d.runningPeak),
+            breachY: gpy(bl),
+            breachLevel: bl,
+            buffer: d.value - bl,
+            isBreached: safeLim > 0 && d.value < bl,
+            data: d
+          };
+        });
+
+        var mtmD = pPts.map(function (p, idx) { return (idx ? 'L' : 'M') + ' ' + p.x.toFixed(1) + ' ' + p.y.toFixed(1); }).join(' ');
+        var brD = pPts.map(function (p, idx) { return (idx ? 'L' : 'M') + ' ' + p.x.toFixed(1) + ' ' + p.breachY.toFixed(1); }).join(' ');
+        var pkD = pPts.map(function (p, idx) { return (idx ? 'L' : 'M') + ' ' + p.x.toFixed(1) + ' ' + p.peakY.toFixed(1); }).join(' ');
+        var areaUpper = pPts.map(function (p, idx) { return (idx ? 'L' : 'M') + ' ' + p.x.toFixed(1) + ' ' + p.peakY.toFixed(1); }).join(' ');
+        var areaLower = pPts.slice().reverse().map(function (p) { return 'L ' + p.x.toFixed(1) + ' ' + p.breachY.toFixed(1); }).join(' ');
+        var presAreaD = pPts.length > 1 ? (areaUpper + ' ' + areaLower + ' Z') : '';
+
+        var pSvg = '<defs><linearGradient id="offPresGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#10B981" stop-opacity="0.22"/><stop offset="100%" stop-color="#00A19C" stop-opacity="0.11"/></linearGradient>' +
+          '<marker id="offMddArrow" markerWidth="7" markerHeight="7" refX="3.5" refY="3.5" orient="auto"><path d="M 0 0 L 7 3.5 L 0 7 z" fill="#991B1B"/></marker></defs>';
+        [0, 0.25, 0.5, 0.75, 1].forEach(function (t) {
+          var v = minP + t * (maxP - minP);
+          var y = gpy(v);
+          pSvg += '<line x1="' + PL + '" x2="' + (W - PR) + '" y1="' + y.toFixed(1) + '" y2="' + y.toFixed(1) + '" stroke="#E2E8F0" stroke-width="1"/>';
+          pSvg += '<text x="' + (PL - 10) + '" y="' + (y + 4).toFixed(1) + '" text-anchor="end" font-size="11" fill="#64748B" class="tabnum">' + esc(fmtCur(v, true)) + '</text>';
+        });
+        if (presAreaD) pSvg += '<path d="' + presAreaD + '" fill="url(#offPresGrad)"/>';
+        pSvg += '<path d="' + pkD + '" fill="none" stroke="#10B981" stroke-opacity="0.45" stroke-width="1.25"/>';
+        if (safeLim > 0) {
+          if (includeMaxLoss) {
+            var mlY = gpy(maxLossVal);
+            pSvg += '<line x1="' + PL + '" x2="' + (W - PR) + '" y1="' + mlY.toFixed(1) + '" y2="' + mlY.toFixed(1) + '" stroke="#F59E0B" stroke-width="1.75"/>';
+          } else {
+            pSvg += '<line x1="' + PL + '" x2="' + (W - PR) + '" y1="' + (PT + presH).toFixed(1) + '" y2="' + (PT + presH).toFixed(1) + '" stroke="#F59E0B" stroke-width="1.5" stroke-dasharray="6 4"/>';
+            pSvg += '<text x="' + (W - PR) + '" y="' + (PT + presH - 6).toFixed(1) + '" text-anchor="end" font-size="10.5" font-weight="600" fill="#B45309">Max loss breach point: ' + esc(fmtCur(maxLossVal, true)) + '</text>';
+          }
+        }
+        pSvg += '<path d="' + brD + '" fill="none" stroke="#DC2626" stroke-width="2" stroke-linejoin="round"/>';
+        pSvg += '<path d="' + mtmD + '" fill="none" stroke="#1D5B9B" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>';
+
+        var bp = pPts[bestIdx];
+        if (bp) {
+          if (safeLim > 0 && bp.breachY - bp.peakY > 18) {
+            var aAnchor = bp.x > W - 170 ? 'end' : 'start';
+            var aX = bp.x > W - 170 ? bp.x - 8 : bp.x + 8;
+            pSvg += '<line x1="' + bp.x.toFixed(1) + '" x2="' + bp.x.toFixed(1) + '" y1="' + (bp.peakY + 6).toFixed(1) + '" y2="' + (bp.breachY - 5).toFixed(1) + '" stroke="#991B1B" stroke-width="1.6" marker-end="url(#offMddArrow)"/>';
+            pSvg += '<text x="' + aX.toFixed(1) + '" y="' + (((bp.peakY + bp.breachY) / 2) + 4).toFixed(1) + '" text-anchor="' + aAnchor + '" font-size="11" font-weight="600" fill="#7F1D1D" style="paint-order:stroke;stroke:#FFFFFF;stroke-width:4px;">' + esc(limitFullName(state.selectedEntity)) + ': ' + esc(fmtCur(safeLim, true)) + '</text>';
+          }
+          var pAnchor = bp.x > W - 130 ? 'end' : (bp.x < PL + 80 ? 'start' : 'middle');
+          pSvg += '<circle cx="' + bp.x.toFixed(1) + '" cy="' + bp.y.toFixed(1) + '" r="5" fill="#16A34A" stroke="#FFFFFF" stroke-width="2"/>';
+          pSvg += '<text x="' + bp.x.toFixed(1) + '" y="' + Math.max(14, bp.y - 10).toFixed(1) + '" text-anchor="' + pAnchor + '" font-size="11" font-weight="700" fill="#0F172A" style="paint-order:stroke;stroke:#FFFFFF;stroke-width:4px;">' + esc(fmtCur(bp.data.value, true)) + ' (' + esc(bp.data.dateLabel) + ')</text>';
+        }
+
+        var maxLblP = Math.min(7, series.length);
+        var xSetP = {};
+        for (var mp = 0; mp < maxLblP; mp++) {
+          var lip = series.length <= maxLblP ? mp : Math.round((mp / (maxLblP - 1)) * (series.length - 1));
+          if (!xSetP[lip]) {
+            xSetP[lip] = true;
+            pSvg += '<text x="' + pPts[lip].x.toFixed(1) + '" y="' + (PRES_H - 8) + '" text-anchor="middle" font-size="11" fill="#64748B">' + esc(pPts[lip].data.dateLabel) + '</text>';
+          }
+        }
+        pSvg += '<g id="pres-hover-layer"></g>';
+        document.getElementById('svg-pres').innerHTML = pSvg;
+        activeChartGeom = { mode: 'preservation', pts: pPts, W: W, PL: PL, PR: PR, pW: pW, PT: PT, presH: presH };
+        updateChartHover();
+        return;
+      }
 
       var minV = Infinity, maxV = -Infinity;
       for (var a = 0; a < series.length; a++) {
@@ -707,8 +858,7 @@ export function buildInteractiveHtmlDocument(
       var ddTarget = (state.drawdownUnit === 'abs' && mddLimit > 0) ? Math.min(minObsDd, -mddLimit) : minObsDd;
       var ddFloor = ddTarget === 0 ? (state.drawdownUnit === 'pct' ? -1 : -1000000) : ddTarget * 1.15;
 
-      function gx(idx) { return series.length === 1 ? PL + pW / 2 : PL + (idx / (series.length - 1)) * pW; }
-      function gy(v) { return PT + pH - ((v - minV) / (maxV - minV)) * pH; }
+      function gy(v) { return SPT + pH - ((v - minV) / (maxV - minV)) * pH; }
       function gdy(v) { return DPT + (Math.min(0, v) / ddFloor) * dH; }
 
       var pts = series.map(function (d, idx) {
@@ -723,7 +873,7 @@ export function buildInteractiveHtmlDocument(
 
       var lineD = pts.map(function (p, i) { return (i ? 'L' : 'M') + ' ' + p.x.toFixed(1) + ' ' + p.y.toFixed(1); }).join(' ');
       var peakD = pts.map(function (p, i) { return (i ? 'L' : 'M') + ' ' + p.x.toFixed(1) + ' ' + p.peakY.toFixed(1); }).join(' ');
-      var areaD = lineD + ' L ' + pts[pts.length - 1].x.toFixed(1) + ' ' + (PT + pH) + ' L ' + pts[0].x.toFixed(1) + ' ' + (PT + pH) + ' Z';
+      var areaD = lineD + ' L ' + pts[pts.length - 1].x.toFixed(1) + ' ' + (SPT + pH) + ' L ' + pts[0].x.toFixed(1) + ' ' + (SPT + pH) + ' Z';
       var ddLineD = pts.map(function (p, i) { return (i ? 'L' : 'M') + ' ' + p.x.toFixed(1) + ' ' + p.ddY.toFixed(1); }).join(' ');
       var ddAreaD = 'M ' + pts[0].x.toFixed(1) + ' ' + DPT + ' ' + pts.map(function (p) { return 'L ' + p.x.toFixed(1) + ' ' + p.ddY.toFixed(1); }).join(' ') + ' L ' + pts[pts.length - 1].x.toFixed(1) + ' ' + DPT + ' Z';
 
@@ -779,16 +929,18 @@ export function buildInteractiveHtmlDocument(
       ddSvg += '<g id="dd-hover-layer"></g>';
       document.getElementById('svg-dd').innerHTML = ddSvg;
 
-      activeChartGeom = { pts: pts, W: W, PL: PL, PR: PR, pW: pW, PH: PH, PT: PT, DH: DH };
+      activeChartGeom = { mode: 'drawdown', pts: pts, W: W, PL: PL, PR: PR, pW: pW, PH: PH, PT: SPT, DH: DH };
       updateChartHover();
     }
 
     function updateChartHover() {
       var tt = document.getElementById('chart-tooltip');
+      var presLayer = document.getElementById('pres-hover-layer');
       var pnlLayer = document.getElementById('pnl-hover-layer');
       var ddLayer = document.getElementById('dd-hover-layer');
       if (!activeChartGeom || state.hoverIndex === null || !activeChartGeom.pts[state.hoverIndex]) {
         tt.style.display = 'none';
+        if (presLayer) presLayer.innerHTML = '';
         if (pnlLayer) pnlLayer.innerHTML = '';
         if (ddLayer) ddLayer.innerHTML = '';
         return;
@@ -797,20 +949,34 @@ export function buildInteractiveHtmlDocument(
       var pt = g.pts[state.hoverIndex];
       var d = pt.data;
 
-      if (pnlLayer) {
-        pnlLayer.innerHTML =
-          '<line x1="' + pt.x.toFixed(1) + '" x2="' + pt.x.toFixed(1) + '" y1="' + g.PT + '" y2="' + g.PH + '" stroke="#007A76" stroke-width="1" stroke-dasharray="3 3"/>' +
-          '<circle cx="' + pt.x.toFixed(1) + '" cy="' + pt.y.toFixed(1) + '" r="5.5" fill="#FFFFFF" stroke="#00A19C" stroke-width="2.5"/>';
-      }
-      if (ddLayer) {
-        ddLayer.innerHTML =
-          '<line x1="' + pt.x.toFixed(1) + '" x2="' + pt.x.toFixed(1) + '" y1="0" y2="' + (g.DH - 24) + '" stroke="#007A76" stroke-width="1" stroke-dasharray="3 3"/>' +
-          '<circle cx="' + pt.x.toFixed(1) + '" cy="' + pt.ddY.toFixed(1) + '" r="4.5" fill="#FFFFFF" stroke="#DC2626" stroke-width="2"/>';
+      if (g.mode === 'preservation' && presLayer) {
+        presLayer.innerHTML =
+          '<line x1="' + pt.x.toFixed(1) + '" x2="' + pt.x.toFixed(1) + '" y1="' + g.PT + '" y2="' + (g.PT + g.presH) + '" stroke="#007A76" stroke-width="1" stroke-dasharray="3 3"/>' +
+          '<circle cx="' + pt.x.toFixed(1) + '" cy="' + pt.breachY.toFixed(1) + '" r="4" fill="#FFFFFF" stroke="#DC2626" stroke-width="2"/>' +
+          '<circle cx="' + pt.x.toFixed(1) + '" cy="' + pt.y.toFixed(1) + '" r="5.5" fill="#FFFFFF" stroke="#1D5B9B" stroke-width="2.5"/>';
+      } else {
+        if (pnlLayer) {
+          pnlLayer.innerHTML =
+            '<line x1="' + pt.x.toFixed(1) + '" x2="' + pt.x.toFixed(1) + '" y1="' + g.PT + '" y2="' + g.PH + '" stroke="#007A76" stroke-width="1" stroke-dasharray="3 3"/>' +
+            '<circle cx="' + pt.x.toFixed(1) + '" cy="' + pt.y.toFixed(1) + '" r="5.5" fill="#FFFFFF" stroke="#00A19C" stroke-width="2.5"/>';
+        }
+        if (ddLayer) {
+          ddLayer.innerHTML =
+            '<line x1="' + pt.x.toFixed(1) + '" x2="' + pt.x.toFixed(1) + '" y1="0" y2="' + (g.DH - 24) + '" stroke="#007A76" stroke-width="1" stroke-dasharray="3 3"/>' +
+            '<circle cx="' + pt.x.toFixed(1) + '" cy="' + pt.ddY.toFixed(1) + '" r="4.5" fill="#FFFFFF" stroke="#DC2626" stroke-width="2"/>';
+        }
       }
 
-      var statusLbl = state.statusFilter === 'ALL' ? 'Total P&amp;L' : esc(state.statusFilter + ' P&L');
+      var statusLbl = g.mode === 'preservation'
+        ? ('MTM (' + (state.statusFilter === 'ALL' ? 'Total P&amp;L' : esc(state.statusFilter)) + ')')
+        : (state.statusFilter === 'ALL' ? 'Total P&amp;L' : esc(state.statusFilter + ' P&L'));
       var chgColor = d.dailyChange >= 0 ? '#2EC4B6' : '#F87171';
       var ddColor = d.drawdownAmount < 0 ? '#F87171' : '#CBD5E1';
+      var presRows = g.mode === 'preservation'
+        ? '<div class="tt-row" style="padding-top:6px;margin-top:7px;border-top:1px solid #1E293B;"><span style="color:#CBD5E1;">High-Water Mark</span><span style="font-weight:600;color:#6EE7B7;">' + esc(fmtCur(d.runningPeak, true)) + '</span></div>' +
+          '<div class="tt-row"><span style="color:#CBD5E1;">MDD breach point</span><span style="font-weight:600;color:#F87171;">' + esc(fmtCur(pt.breachLevel, true)) + '</span></div>' +
+          '<div class="tt-row"><span style="color:#CBD5E1;">Buffer to Breach</span><span style="font-weight:700;color:' + (pt.isBreached ? '#F87171' : '#2EC4B6') + ';">' + esc(fmtCur(pt.buffer, true)) + (pt.isBreached ? ' (BREACH)' : '') + '</span></div>'
+        : '';
 
       tt.innerHTML =
         '<div class="tt-head"><span style="font-weight:700;color:#2EC4B6;">EOD ' + esc(d.dateLabel) + '</span><span style="font-size:11px;color:#CBD5E1;">' + esc(state.selectedEntity || 'PETRONAS Group') + '</span></div>' +
@@ -818,6 +984,7 @@ export function buildInteractiveHtmlDocument(
         (state.statusFilter === 'ALL'
           ? '<div class="tt-row" style="font-size:11px;color:#94A3B8;"><span>R: ' + esc(fmtCur(d.realized, true)) + '</span><span>U: ' + esc(fmtCur(d.unrealized, true)) + '</span></div>'
           : '') +
+        presRows +
         '<div class="tt-row" style="padding-top:6px;margin-top:7px;border-top:1px solid #1E293B;"><span style="color:#CBD5E1;">DoD Change</span><span style="font-weight:600;color:' + chgColor + ';">' + esc(fmtSignedCur(d.dailyChange, true)) + ' (' + esc(fmtPct(d.dailyChangePct)) + ')</span></div>' +
         '<div class="tt-row"><span style="color:#CBD5E1;">Drawdown (vs ' + esc(d.runningPeakDateLabel) + ')</span><span style="font-weight:600;color:' + ddColor + ';">' + esc(fmtCur(d.drawdownAmount, true)) + ' (' + d.drawdownPct.toFixed(2) + '%)</span></div>';
 
@@ -970,7 +1137,8 @@ export function buildInteractiveHtmlDocument(
           var hit = r.entity.toLowerCase().indexOf(q) !== -1 ||
                     r.dateLabel.toLowerCase().indexOf(q) !== -1 ||
                     (r.remarks || '').toLowerCase().indexOf(q) !== -1 ||
-                    r.status.toLowerCase().indexOf(q) !== -1;
+                    r.status.toLowerCase().indexOf(q) !== -1 ||
+                    (r.unit || 'USD').toLowerCase().indexOf(q) !== -1;
           if (!hit) return false;
         }
         return true;
@@ -983,7 +1151,7 @@ export function buildInteractiveHtmlDocument(
           cmp = a.entity.localeCompare(b.entity);
           if (cmp === 0) cmp = b.dateKey.localeCompare(a.dateKey);
         } else {
-          cmp = (a.pnlToday * getFxRateForDate(a.dateKey, state.currency)) - (b.pnlToday * getFxRateForDate(b.dateKey, state.currency));
+          cmp = convertAmountForDate(a.pnlToday, a.unit || 'USD', state.currency, a.dateKey) - convertAmountForDate(b.pnlToday, b.unit || 'USD', state.currency, b.dateKey);
         }
         return state.sortAsc ? cmp : -cmp;
       });
@@ -994,13 +1162,13 @@ export function buildInteractiveHtmlDocument(
 
       var tbody = document.getElementById('ledger-tbody');
       if (!rows.length) {
-        tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:32px;color:#64748B;">No ledger rows match your active filter.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:32px;color:#64748B;">No ledger rows match your active filter.</td></tr>';
         return;
       }
 
       tbody.innerHTML = rows.map(function (r) {
-        var rowRate = getFxRateForDate(r.dateKey, state.currency);
-        var convPnl = r.pnlToday * rowRate;
+        var rUnit = r.unit || 'USD';
+        var convPnl = convertAmountForDate(r.pnlToday, rUnit, state.currency, r.dateKey);
         var stCls = r.status === 'Realized' ? 'text-pos-deep' : 'text-slate';
         var valCls = convPnl < 0 ? 'text-neg' : '';
         return '<tr>' +
@@ -1008,6 +1176,7 @@ export function buildInteractiveHtmlDocument(
           '<td style="font-weight:600;white-space:nowrap;">' + esc(r.entity) + '</td>' +
           '<td style="white-space:nowrap;" class="' + stCls + '">' + esc(r.status) + '</td>' +
           '<td style="text-align:right;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:600;white-space:nowrap;" class="' + valCls + '">' + esc(fmtCur(convPnl, false)) + '</td>' +
+          '<td style="font-weight:600;color:#64748B;white-space:nowrap;">' + esc(rUnit) + '</td>' +
           '<td style="color:#475569;">' + esc(r.remarks || '—') + '</td>' +
         '</tr>';
       }).join('');
@@ -1027,9 +1196,9 @@ export function buildInteractiveHtmlDocument(
       var sumLimits = entities.reduce(function (acc, item) { return acc + item.mddLimit; }, 0);
       var latestLimitRate = getLatestFx(state.currency);
       var gerlDisplay = gerlDisplayVal();
-      var groupLimit = DATA.groupLimitMode === 'custom' ? (DATA.customGroupLimit * latestLimitRate) : sumLimits;
+      var groupLimit = DATA.groupLimitMode === 'custom' ? convertLatestAmount(DATA.customGroupLimit, DATA.customGroupLimitUnit || 'USD', state.currency) : sumLimits;
       var activeSeries = computeSeries(state.selectedEntity, state.statusFilter);
-      var activeLimit = state.selectedEntity ? (getEntityLimit(state.selectedEntity) * latestLimitRate) : groupLimit;
+      var activeLimit = state.selectedEntity ? convertLatestAmount(getEntityLimit(state.selectedEntity), getEntityLimitUnit(state.selectedEntity), state.currency) : groupLimit;
       var mddMetrics = computeMdd(activeSeries, activeLimit);
       var gerlUtilPct = gerlDisplay > 0 ? (activeLimit / gerlDisplay) * 100 : 0;
       var gerlHeadroom = gerlDisplay - activeLimit;
@@ -1058,6 +1227,9 @@ export function buildInteractiveHtmlDocument(
       // Active segmented toggles
       document.querySelectorAll('#currency-switch button').forEach(function (b) {
         b.classList.toggle('active', b.getAttribute('data-cur') === state.currency);
+      });
+      document.querySelectorAll('#chartview-switch button').forEach(function (b) {
+        b.classList.toggle('active', b.getAttribute('data-view') === state.chartView);
       });
       document.querySelectorAll('#status-switch button').forEach(function (b) {
         b.classList.toggle('active', b.getAttribute('data-status') === state.statusFilter);
@@ -1107,9 +1279,28 @@ export function buildInteractiveHtmlDocument(
           '<div class="kpi-sub tabnum" style="color:#64748B;">Peak <strong style="color:#334155;">' + esc(mddMetrics.mddPeakDateLabel) + '</strong> → MDD <strong class="text-neg">' + esc(mddMetrics.maxDrawdownDateLabel) + '</strong></div>' +
         '</div>';
 
-      // Dual Speedometers Strip
+      var absCurrDd = Math.abs(mddMetrics.currentDrawdownAmount);
+      var currDdGerlUtilPct = gerlDisplay > 0 ? (absCurrDd / gerlDisplay) * 100 : 0;
+      var currDdGerlHeadroom = gerlDisplay - absCurrDd;
+      var currDdGerlStatus = healthStatus(currDdGerlUtilPct);
+      var cgLabel = currDdGerlStatus === 'breach' ? 'Breached' : (currDdGerlStatus === 'warning' ? 'Watch' : 'Within Limit');
+      var cgClass = currDdGerlStatus === 'breach' ? 'text-neg' : (currDdGerlStatus === 'warning' ? 'text-warn' : 'text-pos-deep');
+
+      // Triple Speedometers Strip
       var gerlMyrAmt = (typeof DATA.gerlMyr === 'number' && DATA.gerlMyr > 0) ? DATA.gerlMyr : 17220000000;
       document.getElementById('gauge-strip').innerHTML =
+        '<div class="card gauge-card">' +
+          '<div class="kpi-head" style="padding-bottom:8px;border-bottom:1px solid #F1F5F9;"><span class="kpi-title">Current Drawdown vs GERL</span><span style="font-weight:600;" class="' + cgClass + '">' + esc(cgLabel) + '</span></div>' +
+          '<div class="gauge-body">' +
+            '<div style="flex-shrink:0;">' + renderSpeedometerSvg(currDdGerlUtilPct, currDdGerlStatus, gerlDisplay) + '</div>' +
+            '<div class="gauge-stats tabnum">' +
+              '<div class="gauge-stat-row"><span style="color:#64748B;">Current Drawdown</span><strong class="' + (mddMetrics.currentDrawdownAmount < 0 ? 'text-neg' : '') + '">' + esc(fmtCur(mddMetrics.currentDrawdownAmount, true)) + '</strong></div>' +
+              '<div class="gauge-stat-row"><span style="color:#64748B;">GERL (RM ' + (gerlMyrAmt / 1e9).toFixed(2) + 'B)</span><strong class="text-pos-deep">' + esc(fmtCur(gerlDisplay, true)) + '</strong></div>' +
+              '<div class="gauge-stat-row" style="padding-top:8px;border-top:1px solid #F1F5F9;"><span style="color:#64748B;">GERL Headroom</span><strong class="' + (currDdGerlHeadroom < 0 ? 'text-neg' : 'text-pos-deep') + '">' + esc(fmtCur(currDdGerlHeadroom, true)) + '</strong></div>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+
         '<div class="card gauge-card">' +
           '<div class="kpi-head" style="padding-bottom:8px;border-bottom:1px solid #F1F5F9;"><span class="kpi-title">' + esc(state.selectedEntity ? (activeLimName + ' Utilization') : 'MDD Utilization vs Aggregated EMR') + '</span><span style="font-weight:600;" class="' + hClass + '">' + esc(hLabel) + '</span></div>' +
           '<div class="gauge-body">' +
@@ -1232,6 +1423,14 @@ export function buildInteractiveHtmlDocument(
     document.querySelectorAll('#currency-switch button').forEach(function (btn) {
       btn.addEventListener('click', function () {
         state.currency = btn.getAttribute('data-cur');
+        renderAll();
+      });
+    });
+
+    document.querySelectorAll('#chartview-switch button').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        state.chartView = btn.getAttribute('data-view');
+        state.hoverIndex = null;
         renderAll();
       });
     });

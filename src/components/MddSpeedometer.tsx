@@ -6,6 +6,7 @@ interface MddSpeedometerProps {
   utilizationPct: number;
   healthStatus: LimitHealthStatus;
   limitLabel: string;
+  ariaLabel?: string;
 }
 
 const CX = 110;
@@ -53,6 +54,7 @@ export const MddSpeedometer: React.FC<MddSpeedometerProps> = ({
   utilizationPct,
   healthStatus,
   limitLabel,
+  ariaLabel,
 }) => {
   const clampedForNeedle = Math.max(0, Math.min(MAX_PCT, utilizationPct));
   const animatedPct = useSpring(clampedForNeedle, { stiffness: 150, damping: 20 });
@@ -93,9 +95,9 @@ export const MddSpeedometer: React.FC<MddSpeedometerProps> = ({
     <div className="mt-1 flex flex-col items-center">
       <svg
         viewBox="0 0 220 112"
-        className="w-full max-w-[215px] h-auto overflow-visible"
+        className="w-full max-w-[205px] h-auto overflow-visible"
         role="img"
-        aria-label={`MDD utilization gauge at ${utilizationPct.toFixed(1)}%`}
+        aria-label={ariaLabel ?? `Utilization gauge at ${utilizationPct.toFixed(1)}%`}
       >
         {/* Track background */}
         <path

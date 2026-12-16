@@ -1,14 +1,17 @@
 import * as XLSX from 'xlsx';
 import {
+  CurrencyCode,
   FxParseResult,
   HistoricalFxRow,
   PnlRecord,
   PnlStatusType,
+  RiskLimitParseResult,
   SpotPriceColumn,
   SpotPriceParseResult,
   SpotPriceRow,
   WorkbookParseResult,
 } from '../types/pnl';
+import { normalizeCurrencyUnit } from './pnlCalculations';
 
 const MONTH_NAMES = [
   'Jan',
@@ -246,7 +249,7 @@ export function parseWorkbookTab(
       sheetNames,
       matchedSheet,
       warnings: [],
-      error: `Tab "${matchedSheet}" is empty. Expected columns: EOD, Trading Entity, P&L Today, Status (Realized/Unrealized), Remarks.`,
+      error: `Tab "${matchedSheet}" is empty. Expected columns: EOD, Trading Entity, P&L Today, Unit (USD/MYR/CAD), Status (Realized/Unrealized), Remarks.`,
       rowCountRaw: 0,
     };
   }
@@ -262,6 +265,11 @@ export function parseWorkbookTab(
     headers,
     ['P&L Today', 'PnL Today', 'P&L', 'PnL', 'Amount'],
     ['pnl', 'pl', 'profit']
+  );
+  const unitCol = findColumnKey(
+    headers,
+    ['Unit', 'Currency', 'CCY', 'Curr'],
+    ['unit', 'currency', 'ccy']
   );
   const statusCol = findColumnKey(
     headers,
@@ -286,6 +294,9 @@ export function parseWorkbookTab(
   }
 
   const warnings: string[] = [];
+  if (!unitCol) {
+    warnings.push('No "Unit" column detected; defaulting P&L rows to USD.');
+  }
   if (!statusCol) {
     warnings.push('No "Status (Realized/Unrealized)" column detected; defaulting rows to Realized.');
   }
@@ -309,6 +320,7 @@ export function parseWorkbookTab(
       dateLabel: parsedDate.dateLabel,
       entity: entityRaw,
       pnlToday: pnlVal,
+      unit: unitCol ? normalizeCurrencyUnit(row[unitCol], 'USD') : 'USD',
       status: statusCol ? normalizeStatus(row[statusCol]) : 'Realized',
       remarks: remarksCol ? String(row[remarksCol] ?? '').trim() : '',
     });
@@ -516,6 +528,76 @@ export function parseFxDataTab(
   };
 }
 
+export function parseRiskLimitsTab(
+  workbook: XLSX.WorkBook,
+  limitsTabName = 'Risk Limits'
+): RiskLimitParseResult {
+  const sheetNames = workbook.SheetNames ?? [];
+  const trimmedTarget = limitsTabName.trim();
+
+  const matchedSheet =
+    sheetNames.find((name) => name.trim() === trimmedTarget) ??
+    sheetNames.find((name) => name.trim().toLowerCase() === trimmedTarget.toLowerCase()) ??
+    sheetNames.find((name) => ['risk limits', 'limits', 'emr limits'].includes(name.trim().toLowerCase())) ??
+    null;
+
+  if (!matchedSheet) {
+    return {
+      limits: {},
+      limitUnits: {},
+      matchedSheet: null,
+      error: `Tab "${limitsTabName}" was not found.`,
+    };
+  }
+
+  const worksheet = workbook.Sheets[matchedSheet];
+  const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(worksheet, {
+    defval: '',
+    raw: true,
+  });
+
+  if (rawRows.length === 0) {
+    return {
+      limits: {},
+      limitUnits: {},
+      matchedSheet,
+      error: `Tab "${matchedSheet}" is empty.`,
+    };
+  }
+
+  const headers = Object.keys(rawRows[0]);
+  const entityCol = findColumnKey(headers, ['Trading Entity', 'Entity', 'Book'], ['entity', 'trading']);
+  const limitCol = findColumnKey(headers, ['Limit', 'MDD Limit', 'Max Loss Limit', 'EMR'], ['limit', 'emr', 'mdd']);
+  const unitCol = findColumnKey(headers, ['Unit', 'Currency', 'CCY'], ['unit', 'currency', 'ccy']);
+
+  if (!entityCol || !limitCol) {
+    return {
+      limits: {},
+      limitUnits: {},
+      matchedSheet,
+      error: `Missing Entity or Limit column in "${matchedSheet}".`,
+    };
+  }
+
+  const limits: Record<string, number> = {};
+  const limitUnits: Record<string, CurrencyCode> = {};
+
+  rawRows.forEach((row) => {
+    const entity = String(row[entityCol] ?? '').trim();
+    const limitVal = parseNumericPnl(row[limitCol]);
+    if (!entity || limitVal === null || limitVal < 0) return;
+    limits[entity] = limitVal;
+    limitUnits[entity] = unitCol ? normalizeCurrencyUnit(row[unitCol], 'USD') : 'USD';
+  });
+
+  return {
+    limits,
+    limitUnits,
+    matchedSheet,
+    error: null,
+  };
+}
+
 export function downloadExcelTemplate(
   records: PnlRecord[],
   tabName = 'Test Template',
@@ -523,12 +605,16 @@ export function downloadExcelTemplate(
   priceColumns: SpotPriceColumn[] = [],
   priceTabName = 'Price Data',
   fxRows: HistoricalFxRow[] = [],
-  fxTabName = 'FX Data'
+  fxTabName = 'FX Data',
+  entityLimits?: Record<string, number>,
+  entityLimitUnits?: Record<string, CurrencyCode>,
+  limitsTabName = 'Risk Limits'
 ): void {
   const sheetRows = records.map((r) => ({
     EOD: r.dateLabel.replace(' ', '-'),
     'Trading Entity': r.entity,
     'P&L Today': r.pnlToday,
+    Unit: r.unit ?? 'USD',
     'Status (Realized/Unrealized)': r.status,
     Remarks: r.remarks,
   }));
@@ -538,6 +624,7 @@ export function downloadExcelTemplate(
     { wch: 12 },
     { wch: 16 },
     { wch: 18 },
+    { wch: 10 },
     { wch: 28 },
     { wch: 42 },
   ];
@@ -572,6 +659,17 @@ export function downloadExcelTemplate(
     const fxWs = XLSX.utils.json_to_sheet(fxSheetRows);
     fxWs['!cols'] = [{ wch: 12 }, { wch: 14 }, { wch: 14 }];
     XLSX.utils.book_append_sheet(workbook, fxWs, fxTabName || 'FX Data');
+  }
+
+  if (entityLimits && Object.keys(entityLimits).length > 0) {
+    const limitSheetRows = Object.entries(entityLimits).map(([entity, limit]) => ({
+      Entity: entity,
+      Limit: limit,
+      Unit: entityLimitUnits?.[entity] ?? 'USD',
+    }));
+    const limitsWs = XLSX.utils.json_to_sheet(limitSheetRows);
+    limitsWs['!cols'] = [{ wch: 16 }, { wch: 18 }, { wch: 10 }];
+    XLSX.utils.book_append_sheet(workbook, limitsWs, limitsTabName || 'Risk Limits');
   }
 
   XLSX.writeFile(workbook, 'GREAT_PETRONAS_Trading_PnL_Template.xlsx');

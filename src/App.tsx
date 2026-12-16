@@ -37,6 +37,7 @@ import {
   HistoricalFxRow,
   PllStrategyRecord,
   PnlRecord,
+  PnlStatusType,
   SpotPriceColumn,
   SpotPriceRow,
   StatusFilter,
@@ -50,7 +51,7 @@ import {
   computeEntitySummaries,
   computeMddUtilization,
   computeSpotPriceSummaries,
-  convertCurrency,
+  convertAmountWithRates,
   formatCurrency,
   formatSignedCurrency,
   formatSignedPercent,
@@ -65,6 +66,7 @@ import {
   parseEodDate,
   parseFxDataTab,
   parsePriceDataTab,
+  parseRiskLimitsTab,
   parseSpotPriceColumnHeader,
   parseWorkbookTab,
   readWorkbookFromBuffer,
@@ -74,7 +76,7 @@ import { downloadDashboardReportPdf } from './utils/reportExporter';
 import { downloadInteractiveHtmlReport } from './utils/htmlReportExporter';
 import { GreatLogo } from './components/GreatLogo';
 import { InfoTip } from './components/InfoTip';
-import { HistoricalPnlCharts } from './components/HistoricalPnlCharts';
+import { HistoricalPnlCharts, MddChartView } from './components/HistoricalPnlCharts';
 import { SpotPriceCards } from './components/SpotPriceCards';
 import { EntityLedgerTable } from './components/EntityLedgerTable';
 import { DataInputView } from './components/DataInputView';
@@ -84,19 +86,57 @@ import { MddSpeedometer } from './components/MddSpeedometer';
 type ActiveTab = 'dashboard' | 'pll-deep-dive' | 'data-input';
 
 const STORAGE_LIMITS_KEY = 'great_entity_mdd_limits_v3';
+const STORAGE_LIMIT_UNITS_KEY = 'great_entity_mdd_limit_units_v1';
 const STORAGE_GROUP_MODE_KEY = 'great_group_limit_mode_v3';
 const STORAGE_GROUP_CUSTOM_KEY = 'great_custom_group_limit_v2';
+const STORAGE_CUSTOM_GROUP_UNIT_KEY = 'great_custom_group_limit_unit_v1';
 const STORAGE_GERL_MYR_KEY = 'great_gerl_myr_v1';
 const STORAGE_CUSTOM_REMARKS_KEY = 'great_custom_remarks_v1';
 const STORAGE_CURRENCY_KEY = 'great_currency_v1';
 const STORAGE_FX_RATES_KEY = 'great_fx_rates_v1';
 const STORAGE_HIST_FX_KEY = 'great_historical_fx_v1';
+const STORAGE_PNL_RECORDS_KEY = 'great_pnl_records_v1';
+const STORAGE_PNL_SOURCE_KEY = 'great_pnl_source_v1';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
+  const [dataInputTarget, setDataInputTarget] = useState<{
+    tab: 'import' | 'pnl' | 'market' | 'limits';
+    subTab?: 'prices' | 'fx';
+    ts: number;
+  } | null>(null);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
-  const [records, setRecords] = useState<PnlRecord[]>(DEFAULT_SAMPLE_RECORDS);
+  const [initialPnlMeta] = useState<{
+    records: PnlRecord[];
+    isSample: boolean;
+    fileName: string | null;
+  }>(() => {
+    try {
+      const sourceRaw = localStorage.getItem(STORAGE_PNL_SOURCE_KEY);
+      const savedRecords = localStorage.getItem(STORAGE_PNL_RECORDS_KEY);
+      if (sourceRaw && savedRecords) {
+        const meta = JSON.parse(sourceRaw) as { isSample?: boolean; fileName?: string | null };
+        const parsed = JSON.parse(savedRecords) as PnlRecord[];
+        if (meta && meta.isSample === false && Array.isArray(parsed)) {
+          return {
+            records: parsed,
+            isSample: false,
+            fileName: meta.fileName ?? 'Manual Entry',
+          };
+        }
+      }
+    } catch {
+      // ignore storage failure
+    }
+    return {
+      records: DEFAULT_SAMPLE_RECORDS,
+      isSample: true,
+      fileName: null,
+    };
+  });
+
+  const [records, setRecords] = useState<PnlRecord[]>(initialPnlMeta.records);
   const [priceColumns, setPriceColumns] = useState<SpotPriceColumn[]>(
     DEFAULT_SAMPLE_PRICE_COLUMNS
   );
@@ -116,8 +156,8 @@ export default function App() {
     return DEFAULT_SAMPLE_FX_ROWS;
   });
 
-  const [isSampleData, setIsSampleData] = useState<boolean>(true);
-  const [fileName, setFileName] = useState<string | null>(null);
+  const [isSampleData, setIsSampleData] = useState<boolean>(initialPnlMeta.isSample);
+  const [fileName, setFileName] = useState<string | null>(initialPnlMeta.fileName);
   const [workbookRef, setWorkbookRef] = useState<XLSX.WorkBook | null>(null);
   const [targetTabName, setTargetTabName] = useState<string>('Test Template');
   const [priceTabName, setPriceTabName] = useState<string>('Price Data');
@@ -139,6 +179,7 @@ export default function App() {
 
   const [selectedEntity, setSelectedEntity] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
+  const [chartView, setChartView] = useState<MddChartView>('preservation');
 
   const [entityLimits, setEntityLimits] = useState<Record<string, number>>(() => {
     try {
@@ -152,6 +193,18 @@ export default function App() {
       // ignore storage failure
     }
     return { ...DEFAULT_ENTITY_MDD_LIMITS };
+  });
+
+  const [entityLimitUnits, setEntityLimitUnits] = useState<Record<string, CurrencyCode>>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_LIMIT_UNITS_KEY);
+      if (saved) {
+        return JSON.parse(saved) as Record<string, CurrencyCode>;
+      }
+    } catch {
+      // ignore
+    }
+    return {};
   });
 
   const [currency, setCurrency] = useState<CurrencyCode>(() => {
@@ -214,6 +267,16 @@ export default function App() {
     return 2_713_520_000;
   });
 
+  const [customGroupLimitUnit, setCustomGroupLimitUnit] = useState<CurrencyCode>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_CUSTOM_GROUP_UNIT_KEY);
+      if (saved === 'USD' || saved === 'MYR' || saved === 'CAD') return saved;
+    } catch {
+      // ignore
+    }
+    return 'USD';
+  });
+
   const [gerlMyr, setGerlMyr] = useState<number>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_GERL_MYR_KEY);
@@ -247,10 +310,11 @@ export default function App() {
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_LIMITS_KEY, JSON.stringify(entityLimits));
+      localStorage.setItem(STORAGE_LIMIT_UNITS_KEY, JSON.stringify(entityLimitUnits));
     } catch {
       // ignore
     }
-  }, [entityLimits]);
+  }, [entityLimits, entityLimitUnits]);
 
   useEffect(() => {
     try {
@@ -264,13 +328,31 @@ export default function App() {
 
   useEffect(() => {
     try {
+      if (isSampleData) {
+        localStorage.removeItem(STORAGE_PNL_RECORDS_KEY);
+        localStorage.removeItem(STORAGE_PNL_SOURCE_KEY);
+      } else {
+        localStorage.setItem(STORAGE_PNL_RECORDS_KEY, JSON.stringify(records));
+        localStorage.setItem(
+          STORAGE_PNL_SOURCE_KEY,
+          JSON.stringify({ isSample: false, fileName: fileName ?? 'Manual Entry' })
+        );
+      }
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [records, isSampleData, fileName]);
+
+  useEffect(() => {
+    try {
       localStorage.setItem(STORAGE_GROUP_MODE_KEY, groupLimitMode);
       localStorage.setItem(STORAGE_GROUP_CUSTOM_KEY, String(customGroupLimit));
+      localStorage.setItem(STORAGE_CUSTOM_GROUP_UNIT_KEY, customGroupLimitUnit);
       localStorage.setItem(STORAGE_GERL_MYR_KEY, String(gerlMyr));
     } catch {
       // ignore
     }
-  }, [groupLimitMode, customGroupLimit, gerlMyr]);
+  }, [groupLimitMode, customGroupLimit, customGroupLimitUnit, gerlMyr]);
 
   useEffect(() => {
     try {
@@ -311,9 +393,10 @@ export default function App() {
         entityLimits,
         currency,
         fxRates,
-        historicalFxRows
+        historicalFxRows,
+        entityLimitUnits
       ),
-    [records, statusFilter, entityLimits, currency, fxRates, historicalFxRows]
+    [records, statusFilter, entityLimits, currency, fxRates, historicalFxRows, entityLimitUnits]
   );
 
   const spotPriceSummaries = useMemo(
@@ -346,7 +429,7 @@ export default function App() {
 
   const groupEffectiveLimitDisplay =
     groupLimitMode === 'custom'
-      ? convertCurrency(customGroupLimit, currency, latestFxRates)
+      ? convertAmountWithRates(customGroupLimit, customGroupLimitUnit, currency, latestFxRates)
       : sumOfEntityLimitsDisplay;
 
   const activeSeries = useMemo(
@@ -377,17 +460,36 @@ export default function App() {
 
   const activeScopeMddLimitDisplay = useMemo(() => {
     if (selectedEntity) {
-      const baseUsd =
+      const rawLimit =
         entityLimits[selectedEntity] ?? getDefaultEntityLimit(selectedEntity);
-      return convertCurrency(baseUsd, currency, latestFxRates);
+      const limitUnit = entityLimitUnits[selectedEntity] ?? 'USD';
+      return convertAmountWithRates(rawLimit, limitUnit, currency, latestFxRates);
     }
     return groupEffectiveLimitDisplay;
-  }, [selectedEntity, entityLimits, currency, latestFxRates, groupEffectiveLimitDisplay]);
+  }, [
+    selectedEntity,
+    entityLimits,
+    entityLimitUnits,
+    currency,
+    latestFxRates,
+    groupEffectiveLimitDisplay,
+  ]);
 
   const activeMddMetrics = useMemo(
     () => computeMddUtilization(activeSeries, activeScopeMddLimitDisplay),
     [activeSeries, activeScopeMddLimitDisplay]
   );
+
+  const absCurrentDrawdownDisplay = Math.abs(activeMddMetrics.currentDrawdownAmount);
+  const currentDdGerlUtilizationPct = useMemo(
+    () =>
+      gerlDisplayLimit > 0
+        ? (absCurrentDrawdownDisplay / gerlDisplayLimit) * 100
+        : 0,
+    [absCurrentDrawdownDisplay, gerlDisplayLimit]
+  );
+  const currentDdGerlHeadroomDisplay = gerlDisplayLimit - absCurrentDrawdownDisplay;
+  const currentDdGerlHealthStatus = getLimitHealthStatus(currentDdGerlUtilizationPct);
 
   const gerlUtilizationPct = useMemo(
     () =>
@@ -500,6 +602,252 @@ export default function App() {
     setFxParseMessage(null);
   };
 
+  const markManualPnlSource = () => {
+    if (isSampleData) {
+      setIsSampleData(false);
+      setFileName((prev) => prev ?? 'Manual Entry');
+    }
+  };
+
+  const handleAddPnlRecord = (entry: {
+    dateRaw: string;
+    entity: string;
+    pnlToday: number;
+    unit?: CurrencyCode;
+    status: PnlStatusType;
+    remarks: string;
+  }): 'added' | 'updated' | 'invalid' => {
+    const parsed = parseEodDate(entry.dateRaw);
+    const cleanEntity = entry.entity.trim();
+    if (!parsed || !cleanEntity || !Number.isFinite(entry.pnlToday)) {
+      return 'invalid';
+    }
+    const rowUnit: CurrencyCode = entry.unit ?? 'USD';
+
+    const exists = records.some(
+      (r) =>
+        r.dateKey === parsed.dateKey &&
+        r.entity.trim().toLowerCase() === cleanEntity.toLowerCase() &&
+        r.status === entry.status
+    );
+
+    setRecords((prev) => {
+      const idx = prev.findIndex(
+        (r) =>
+          r.dateKey === parsed.dateKey &&
+          r.entity.trim().toLowerCase() === cleanEntity.toLowerCase() &&
+          r.status === entry.status
+      );
+      if (idx !== -1) {
+        const updated = [...prev];
+        updated[idx] = {
+          ...updated[idx],
+          entity: cleanEntity,
+          pnlToday: entry.pnlToday,
+          unit: rowUnit,
+          remarks: entry.remarks.trim(),
+        };
+        return updated;
+      }
+      return [
+        ...prev,
+        {
+          id: `pnl-manual-${parsed.dateKey}-${cleanEntity}-${entry.status}-${Date.now()}`,
+          dateKey: parsed.dateKey,
+          dateLabel: parsed.dateLabel,
+          entity: cleanEntity,
+          pnlToday: entry.pnlToday,
+          unit: rowUnit,
+          status: entry.status,
+          remarks: entry.remarks.trim(),
+        },
+      ].sort((a, b) => a.dateKey.localeCompare(b.dateKey));
+    });
+
+    markManualPnlSource();
+    return exists ? 'updated' : 'added';
+  };
+
+  const handleAddPnlBatch = (
+    dateRaw: string,
+    status: PnlStatusType,
+    entries: Array<{
+      dateRaw?: string;
+      status?: PnlStatusType;
+      unit?: CurrencyCode;
+      entity: string;
+      pnlToday: number;
+      remarks: string;
+    }>
+  ): number => {
+    if (entries.length === 0) return 0;
+
+    const fallbackParsed = parseEodDate(dateRaw);
+    const resolvedEntries = entries
+      .map((item) => {
+        const parsed = parseEodDate(item.dateRaw ?? dateRaw) ?? fallbackParsed;
+        const rowStatus = item.status ?? status;
+        const cleanEntity = item.entity.trim();
+        if (!parsed || !cleanEntity || !Number.isFinite(item.pnlToday)) {
+          return null;
+        }
+        return {
+          dateKey: parsed.dateKey,
+          dateLabel: parsed.dateLabel,
+          status: rowStatus,
+          entity: cleanEntity,
+          pnlToday: item.pnlToday,
+          unit: item.unit,
+          remarks: item.remarks.trim(),
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null);
+
+    if (resolvedEntries.length === 0) return 0;
+
+    setRecords((prev) => {
+      const next = [...prev];
+      resolvedEntries.forEach((item, offset) => {
+        const idx = next.findIndex(
+          (r) =>
+            r.dateKey === item.dateKey &&
+            r.entity.trim().toLowerCase() === item.entity.toLowerCase() &&
+            r.status === item.status
+        );
+        if (idx !== -1) {
+          next[idx] = {
+            ...next[idx],
+            entity: item.entity,
+            pnlToday: item.pnlToday,
+            unit: item.unit ?? next[idx].unit ?? 'USD',
+            remarks: item.remarks || next[idx].remarks,
+          };
+        } else {
+          next.push({
+            id: `pnl-batch-${item.dateKey}-${item.entity}-${item.status}-${Date.now()}-${offset}`,
+            dateKey: item.dateKey,
+            dateLabel: item.dateLabel,
+            entity: item.entity,
+            pnlToday: item.pnlToday,
+            unit: item.unit ?? 'USD',
+            status: item.status,
+            remarks: item.remarks,
+          });
+        }
+      });
+      return next.sort((a, b) => a.dateKey.localeCompare(b.dateKey));
+    });
+
+    markManualPnlSource();
+    return resolvedEntries.length;
+  };
+
+  const handleUpdatePnlRecord = (
+    recordId: string,
+    patch: Partial<
+      Pick<
+        PnlRecord,
+        'dateKey' | 'dateLabel' | 'pnlToday' | 'unit' | 'status' | 'remarks' | 'entity'
+      >
+    >
+  ) => {
+    setRecords((prev) =>
+      prev.map((row) => (row.id === recordId ? { ...row, ...patch } : row))
+    );
+    markManualPnlSource();
+  };
+
+  const handleBatchPatchPnlRecords = (
+    updates: Array<{
+      id: string;
+      patch: Partial<
+        Pick<
+          PnlRecord,
+          'dateKey' | 'dateLabel' | 'pnlToday' | 'unit' | 'status' | 'remarks' | 'entity'
+        >
+      >;
+    }>,
+    inserts: Array<{
+      dateRaw: string;
+      entity: string;
+      status: PnlStatusType;
+      pnlToday: number;
+      unit?: CurrencyCode;
+      remarks: string;
+    }>
+  ): { updatedCount: number; insertedCount: number } => {
+    const updateMap = new Map(updates.map((u) => [u.id, u.patch]));
+
+    const resolvedInserts = inserts
+      .map((item, offset): PnlRecord | null => {
+        const parsed = parseEodDate(item.dateRaw);
+        const cleanEntity = item.entity.trim();
+        if (!parsed || !cleanEntity || !Number.isFinite(item.pnlToday)) return null;
+        return {
+          id: `pnl-paste-${parsed.dateKey}-${cleanEntity}-${item.status}-${Date.now()}-${offset}`,
+          dateKey: parsed.dateKey,
+          dateLabel: parsed.dateLabel,
+          entity: cleanEntity,
+          pnlToday: item.pnlToday,
+          unit: item.unit ?? 'USD',
+          status: item.status,
+          remarks: item.remarks.trim(),
+        };
+      })
+      .filter((x): x is PnlRecord => x !== null);
+
+    setRecords((prev) => {
+      const next = prev.map((row) => {
+        const p = updateMap.get(row.id);
+        if (!p) return row;
+        return { ...row, ...p };
+      });
+
+      resolvedInserts.forEach((ins) => {
+        const idx = next.findIndex(
+          (r) =>
+            r.dateKey === ins.dateKey &&
+            r.entity.trim().toLowerCase() === ins.entity.toLowerCase() &&
+            r.status === ins.status
+        );
+        if (idx !== -1) {
+          next[idx] = {
+            ...next[idx],
+            entity: ins.entity,
+            pnlToday: ins.pnlToday,
+            unit: ins.unit ?? next[idx].unit ?? 'USD',
+            remarks: ins.remarks || next[idx].remarks,
+          };
+        } else {
+          next.push(ins);
+        }
+      });
+
+      return next.sort((a, b) => a.dateKey.localeCompare(b.dateKey));
+    });
+
+    if (updates.length > 0 || resolvedInserts.length > 0) {
+      markManualPnlSource();
+    }
+    return { updatedCount: updates.length, insertedCount: resolvedInserts.length };
+  };
+
+  const handleRestorePnlRecords = (snapshot: PnlRecord[]) => {
+    setRecords(snapshot);
+  };
+
+  const handleDeletePnlRecord = (recordId: string) => {
+    setRecords((prev) => prev.filter((r) => r.id !== recordId));
+    markManualPnlSource();
+  };
+
+  const handleClearPnlRecords = () => {
+    setRecords([]);
+    setSelectedEntity(null);
+    setIsSampleData(false);
+    setFileName('Manual Entry');
+  };
+
   const handleUpdateEntityLimit = (entity: string, limit: number) => {
     setEntityLimits((prev) => ({
       ...prev,
@@ -507,11 +855,20 @@ export default function App() {
     }));
   };
 
+  const handleUpdateEntityLimitUnit = (entity: string, unit: CurrencyCode) => {
+    setEntityLimitUnits((prev) => ({
+      ...prev,
+      [entity]: unit,
+    }));
+  };
+
   const handleResetLimits = () => {
     setEntityLimits({ ...DEFAULT_ENTITY_MDD_LIMITS });
+    setEntityLimitUnits({});
     setGroupLimitMode('sum');
     setGerlMyr(DEFAULT_GERL_MYR);
     setCustomGroupLimit(2_713_520_000);
+    setCustomGroupLimitUnit('USD');
   };
 
   const remarkScopeKey = selectedEntity ?? 'GROUP';
@@ -588,6 +945,7 @@ export default function App() {
         entitySummaries,
         series: activeSeries,
         spotPriceSummaries,
+        chartView,
       });
     } finally {
       setIsExportingReport(false);
@@ -602,14 +960,17 @@ export default function App() {
       priceRows,
       historicalFxRows,
       entityLimits,
+      entityLimitUnits,
       groupLimitMode,
       customGroupLimit,
+      customGroupLimitUnit,
       gerlMyr,
       customRemarks,
       fxRates,
       currency,
       statusFilter,
       selectedEntity,
+      chartView,
       latestDateKey: latestActive?.dateKey,
     });
   };
@@ -651,6 +1012,12 @@ export default function App() {
         setFxParseMessage(
           fxResult.error ?? `Tab "${fxTabName}" not found. Using existing FX rates.`
         );
+      }
+
+      const limitsResult = parseRiskLimitsTab(wb, 'Risk Limits');
+      if (!limitsResult.error && Object.keys(limitsResult.limits).length > 0) {
+        setEntityLimits((prev) => ({ ...prev, ...limitsResult.limits }));
+        setEntityLimitUnits((prev) => ({ ...prev, ...limitsResult.limitUnits }));
       }
 
       // Also auto-parse Combined Master Sheet if included in the uploaded workbook
@@ -845,12 +1212,8 @@ export default function App() {
   };
 
   const handleQuickAddSpotPrice = () => {
+    setDataInputTarget({ tab: 'market', subTab: 'prices', ts: Date.now() });
     setActiveTab('data-input');
-    setTimeout(() => {
-      document
-        .getElementById('spot-price-input-section')
-        ?.scrollIntoView({ behavior: 'smooth' });
-    }, 80);
   };
 
   const scopeTitle = selectedEntity
@@ -981,6 +1344,20 @@ export default function App() {
     gerlHealthStatus === 'breach'
       ? 'text-red-600'
       : gerlHealthStatus === 'warning'
+        ? 'text-amber-600'
+        : 'text-[#007A76]';
+
+  const currentDdGerlHealthLabel =
+    currentDdGerlHealthStatus === 'breach'
+      ? 'Breached'
+      : currentDdGerlHealthStatus === 'warning'
+        ? 'Watch'
+        : 'Within Limit';
+
+  const currentDdGerlHealthColorText =
+    currentDdGerlHealthStatus === 'breach'
+      ? 'text-red-600'
+      : currentDdGerlHealthStatus === 'warning'
         ? 'text-amber-600'
         : 'text-[#007A76]';
 
@@ -1213,8 +1590,10 @@ export default function App() {
                     parseWarnings={parseWarnings}
                     parseError={parseError}
                     entityLimits={entityLimits}
+                    entityLimitUnits={entityLimitUnits}
                     groupLimitMode={groupLimitMode}
                     customGroupLimit={customGroupLimit}
+                    customGroupLimitUnit={customGroupLimitUnit}
                     gerlMyr={gerlMyr}
                     groupEffectiveLimit={groupEffectiveLimitDisplay}
                     currency={currency}
@@ -1226,8 +1605,10 @@ export default function App() {
                     onAddFxRow={handleAddFxRow}
                     onDeleteFxRow={handleDeleteFxRow}
                     onUpdateEntityLimit={handleUpdateEntityLimit}
+                    onUpdateEntityLimitUnit={handleUpdateEntityLimitUnit}
                     onGroupLimitModeChange={setGroupLimitMode}
                     onCustomGroupLimitChange={setCustomGroupLimit}
+                    onCustomGroupLimitUnitChange={setCustomGroupLimitUnit}
                     onGerlMyrChange={setGerlMyr}
                     onResetLimits={handleResetLimits}
                     onFileSelected={handleFileSelected}
@@ -1237,8 +1618,16 @@ export default function App() {
                     onAddPriceRow={handleAddPriceRow}
                     onDeletePriceRow={handleDeletePriceRow}
                     onAddPriceColumn={handleAddPriceColumn}
+                    onAddPnlRecord={handleAddPnlRecord}
+                    onAddPnlBatch={handleAddPnlBatch}
+                    onUpdatePnlRecord={handleUpdatePnlRecord}
+                    onBatchPatchPnlRecords={handleBatchPatchPnlRecords}
+                    onRestorePnlRecords={handleRestorePnlRecords}
+                    onDeletePnlRecord={handleDeletePnlRecord}
+                    onClearPnlRecords={handleClearPnlRecords}
                     onResetToSample={handleResetToSample}
                     onNavigateDashboard={() => setActiveTab('dashboard')}
+                    requestedSection={dataInputTarget}
                   />
                 </motion.div>
               ) : activeTab === 'pll-deep-dive' ? (
@@ -1284,7 +1673,7 @@ export default function App() {
                             <h2 className="text-sm font-bold text-slate-800">
                               Aggregated EMR &amp; GERL
                             </h2>
-                            <InfoTip text="Set each Entity Expected Risk Limit (base USD) and GERL (Group Expected Risk Limit in MYR)." />
+                            <InfoTip text="Set each Entity Expected Risk Limit with its approved currency Unit (USD, MYR, or CAD) and GERL (Group Expected Risk Limit in MYR)." />
                           </div>
                           <div className="flex flex-wrap items-center gap-2">
                             <div className="inline-flex items-center p-0.5 bg-slate-100 rounded-lg border border-slate-200/80">
@@ -1325,6 +1714,7 @@ export default function App() {
                             const val =
                               entityLimits[item.entity] ??
                               getDefaultEntityLimit(item.entity);
+                            const unit: CurrencyCode = entityLimitUnits[item.entity] ?? 'USD';
                             const isPetco = item.entity.toUpperCase() === 'PETCO';
                             return (
                               <div
@@ -1344,23 +1734,40 @@ export default function App() {
                                     )}
                                   </span>
                                   <span className="text-[11px] font-medium text-slate-500 tabular-nums">
-                                    ${(val / 1_000_000).toFixed(2)}M
+                                    {formatCurrency(val, true, unit, UNIT_FX_RATES)}
                                   </span>
                                 </label>
-                                <input
-                                  id={`inline-limit-${item.entity}`}
-                                  type="number"
-                                  min={0}
-                                  step={10000}
-                                  value={val}
-                                  onChange={(e) =>
-                                    handleUpdateEntityLimit(
-                                      item.entity,
-                                      Math.max(0, Number(e.target.value) || 0)
-                                    )
-                                  }
-                                  className="w-full px-2.5 py-1.5 text-xs font-semibold text-right tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#00A19C]"
-                                />
+                                <div className="flex items-center gap-1.5">
+                                  <input
+                                    id={`inline-limit-${item.entity}`}
+                                    type="number"
+                                    min={0}
+                                    step={10000}
+                                    value={val}
+                                    onChange={(e) =>
+                                      handleUpdateEntityLimit(
+                                        item.entity,
+                                        Math.max(0, Number(e.target.value) || 0)
+                                      )
+                                    }
+                                    className="w-full min-w-0 px-2 py-1.5 text-xs font-semibold text-right tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#00A19C]"
+                                  />
+                                  <select
+                                    aria-label={`${item.entity} limit unit`}
+                                    value={unit}
+                                    onChange={(e) =>
+                                      handleUpdateEntityLimitUnit(
+                                        item.entity,
+                                        e.target.value as CurrencyCode
+                                      )
+                                    }
+                                    className="px-1.5 py-1.5 text-[11px] font-semibold bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#00A19C] shrink-0"
+                                  >
+                                    <option value="USD">USD</option>
+                                    <option value="MYR">MYR</option>
+                                    <option value="CAD">CAD</option>
+                                  </select>
+                                </div>
                               </div>
                             );
                           })}
@@ -1389,19 +1796,33 @@ export default function App() {
                               className="w-full px-2.5 py-1.5 text-xs font-semibold text-right tabular-nums bg-white border border-[#00A19C]/50 rounded-lg focus:outline-none focus:border-[#00A19C]"
                             />
                             {groupLimitMode === 'custom' && (
-                              <input
-                                type="number"
-                                min={0}
-                                step={1000000}
-                                aria-label="Custom Group MDD Limit (USD)"
-                                value={customGroupLimit}
-                                onChange={(e) =>
-                                  setCustomGroupLimit(
-                                    Math.max(0, Number(e.target.value) || 0)
-                                  )
-                                }
-                                className="mt-1.5 w-full px-2.5 py-1 text-[11px] font-semibold text-right tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#00A19C]"
-                              />
+                              <div className="mt-1.5 flex items-center gap-1">
+                                <input
+                                  type="number"
+                                  min={0}
+                                  step={1000000}
+                                  aria-label="Custom Group MDD Limit"
+                                  value={customGroupLimit}
+                                  onChange={(e) =>
+                                    setCustomGroupLimit(
+                                      Math.max(0, Number(e.target.value) || 0)
+                                    )
+                                  }
+                                  className="w-full min-w-0 px-2 py-1 text-[11px] font-semibold text-right tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#00A19C]"
+                                />
+                                <select
+                                  aria-label="Custom Group Limit Unit"
+                                  value={customGroupLimitUnit}
+                                  onChange={(e) =>
+                                    setCustomGroupLimitUnit(e.target.value as CurrencyCode)
+                                  }
+                                  className="px-1 py-1 text-[10px] font-semibold bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#00A19C] shrink-0"
+                                >
+                                  <option value="USD">USD</option>
+                                  <option value="MYR">MYR</option>
+                                  <option value="CAD">CAD</option>
+                                </select>
+                              </div>
                             )}
                           </div>
                         </div>
@@ -1631,13 +2052,129 @@ export default function App() {
                     </div>
                   </section>
 
-                  {/* 1a-ii. Dual Risk Speedometers: MDD Utilization vs Aggregated EMR & Aggregated EMR vs GERL */}
+                  {/* 1a-ii. Triple Risk Speedometers: Current Drawdown vs GERL, MDD Utilization vs Aggregated EMR, & Aggregated EMR vs GERL */}
                   <section
                     aria-label="Risk Limit Speedometers"
-                    className="grid grid-cols-1 md:grid-cols-2 gap-4"
+                    className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-stretch"
                   >
-                    {/* Speedometer 1: Observed MDD vs Aggregated EMR / Entity Limit */}
-                    <div className="bg-white border border-slate-200 rounded-2xl shadow-sm px-5 py-4">
+                    {/* Speedometer 1 (Leftmost): Current Drawdown vs GERL */}
+                    <div className="bg-white border border-slate-200 rounded-2xl shadow-sm px-5 py-4 flex flex-col">
+                      <AnimatePresence mode="wait">
+                        <motion.div
+                          key={`gauge-currdd-gerl-${selectedEntity ?? 'GROUP'}`}
+                          initial={{ opacity: 0, y: 6 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0, y: -6 }}
+                          transition={{ duration: 0.18 }}
+                          className="flex-1 flex flex-col justify-between"
+                        >
+                          <div className="flex items-center justify-between gap-2 text-xs pb-2 border-b border-slate-100">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="font-semibold text-slate-800 truncate">
+                                Current Drawdown vs GERL
+                              </span>
+                              <InfoTip
+                                text={`${
+                                  selectedEntity
+                                    ? `${selectedEntity}'s latest drawdown from running peak`
+                                    : 'Latest group drawdown from running peak'
+                                }${
+                                  latestActive
+                                    ? ` (EOD ${latestActive.dateLabel} vs peak ${latestActive.runningPeakDateLabel})`
+                                    : ''
+                                } (${formatCurrency(
+                                  activeMddMetrics.currentDrawdownAmount,
+                                  true,
+                                  currency,
+                                  UNIT_FX_RATES
+                                )}, ${activeMddMetrics.currentDrawdownPct.toFixed(2)}%) divided by GERL (MYR ${(
+                                  gerlMyr / 1_000_000_000
+                                ).toFixed(2)} Bil = ${formatCurrency(
+                                  gerlDisplayLimit,
+                                  true,
+                                  currency,
+                                  UNIT_FX_RATES
+                                )}). Warning at 75%, breach at 100%.`}
+                              />
+                            </div>
+                            <div className="flex items-center gap-2.5 shrink-0">
+                              <span className={`font-semibold whitespace-nowrap ${currentDdGerlHealthColorText}`}>
+                                {currentDdGerlHealthLabel}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setIsEditingLimitsInline(true)}
+                                className="font-semibold text-[#007A76] hover:underline whitespace-nowrap cursor-pointer"
+                              >
+                                Edit
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="mt-2.5 flex flex-col items-center">
+                            <MddSpeedometer
+                              utilizationPct={currentDdGerlUtilizationPct}
+                              healthStatus={currentDdGerlHealthStatus}
+                              limitLabel={formatCurrency(
+                                gerlDisplayLimit,
+                                true,
+                                currency,
+                                UNIT_FX_RATES
+                              )}
+                              ariaLabel={`Current Drawdown vs GERL gauge at ${currentDdGerlUtilizationPct.toFixed(1)}%`}
+                            />
+                          </div>
+
+                          <div className="mt-3 pt-3 border-t border-slate-100 space-y-2 text-xs tabular-nums">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-slate-500">Current Drawdown</span>
+                              <span
+                                className={`font-bold ${
+                                  activeMddMetrics.currentDrawdownAmount < 0
+                                    ? 'text-red-600'
+                                    : 'text-slate-900'
+                                }`}
+                              >
+                                {formatCurrency(
+                                  activeMddMetrics.currentDrawdownAmount,
+                                  true,
+                                  currency,
+                                  UNIT_FX_RATES
+                                )}
+                              </span>
+                            </div>
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-slate-500">
+                                GERL (RM {(gerlMyr / 1_000_000_000).toFixed(2)}B)
+                              </span>
+                              <span className="font-bold text-[#007A76]">
+                                {formatCurrency(gerlDisplayLimit, true, currency, UNIT_FX_RATES)}
+                              </span>
+                            </div>
+                            <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                              <span className="text-slate-500">GERL Headroom</span>
+                              <span
+                                className={`font-bold ${
+                                  currentDdGerlHeadroomDisplay < 0
+                                    ? 'text-red-600'
+                                    : 'text-[#007A76]'
+                                }`}
+                              >
+                                {formatCurrency(
+                                  currentDdGerlHeadroomDisplay,
+                                  true,
+                                  currency,
+                                  UNIT_FX_RATES
+                                )}
+                              </span>
+                            </div>
+                          </div>
+                        </motion.div>
+                      </AnimatePresence>
+                    </div>
+
+                    {/* Speedometer 2 (Middle): Observed MDD vs Aggregated EMR / Entity Limit */}
+                    <div className="bg-white border border-slate-200 rounded-2xl shadow-sm px-5 py-4 flex flex-col">
                       <AnimatePresence mode="wait">
                         <motion.div
                           key={`gauge-mdd-${selectedEntity ?? 'GROUP'}`}
@@ -1645,10 +2182,11 @@ export default function App() {
                           animate={{ opacity: 1, y: 0 }}
                           exit={{ opacity: 0, y: -6 }}
                           transition={{ duration: 0.18 }}
+                          className="flex-1 flex flex-col justify-between"
                         >
-                          <div className="flex items-center justify-between text-xs pb-2 border-b border-slate-100">
-                            <div className="flex items-center gap-1.5">
-                              <span className="font-semibold text-slate-800">
+                          <div className="flex items-center justify-between gap-2 text-xs pb-2 border-b border-slate-100">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="font-semibold text-slate-800 truncate">
                                 {selectedEntity
                                   ? `${activeLimitName} Utilization`
                                   : 'MDD Utilization vs Aggregated EMR'}
@@ -1666,84 +2204,83 @@ export default function App() {
                                 )}). Warning at 75%, breach at 100%.`}
                               />
                             </div>
-                            <div className="flex items-center gap-3">
-                              <span className={`font-semibold ${healthColorText}`}>
+                            <div className="flex items-center gap-2.5 shrink-0">
+                              <span className={`font-semibold whitespace-nowrap ${healthColorText}`}>
                                 {healthLabel}
                               </span>
                               <button
                                 type="button"
                                 onClick={() => setIsEditingLimitsInline(true)}
-                                className="font-semibold text-[#007A76] hover:underline cursor-pointer"
+                                className="font-semibold text-[#007A76] hover:underline whitespace-nowrap cursor-pointer"
                               >
                                 Edit
                               </button>
                             </div>
                           </div>
 
-                          <div className="mt-2 flex flex-col sm:flex-row sm:items-center gap-4">
-                            <div className="sm:w-[215px] shrink-0">
-                              <MddSpeedometer
-                                utilizationPct={activeMddMetrics.utilizationPct}
-                                healthStatus={activeMddMetrics.healthStatus}
-                                limitLabel={formatCurrency(
+                          <div className="mt-2.5 flex flex-col items-center">
+                            <MddSpeedometer
+                              utilizationPct={activeMddMetrics.utilizationPct}
+                              healthStatus={activeMddMetrics.healthStatus}
+                              limitLabel={formatCurrency(
+                                activeMddMetrics.mddLimit,
+                                true,
+                                currency,
+                                UNIT_FX_RATES
+                              )}
+                              ariaLabel={`MDD utilization gauge at ${activeMddMetrics.utilizationPct.toFixed(1)}%`}
+                            />
+                          </div>
+
+                          <div className="mt-3 pt-3 border-t border-slate-100 space-y-2 text-xs tabular-nums">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-slate-500">Observed MDD</span>
+                              <span className="font-bold text-red-600">
+                                {formatCurrency(
+                                  activeMddMetrics.maxDrawdownAmount,
+                                  true,
+                                  currency,
+                                  UNIT_FX_RATES
+                                )}
+                              </span>
+                            </div>
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-slate-500">
+                                {selectedEntity ? activeLimitFullName : 'Aggregated EMR'}
+                              </span>
+                              <span className="font-bold text-slate-900">
+                                {formatCurrency(
                                   activeMddMetrics.mddLimit,
                                   true,
                                   currency,
                                   UNIT_FX_RATES
                                 )}
-                              />
+                              </span>
                             </div>
-
-                            <div className="flex-1 min-w-0 space-y-2.5 text-xs tabular-nums sm:border-l sm:border-slate-100 sm:pl-4">
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="text-slate-500">Observed MDD</span>
-                                <span className="font-bold text-red-600">
-                                  {formatCurrency(
-                                    activeMddMetrics.maxDrawdownAmount,
-                                    true,
-                                    currency,
-                                    UNIT_FX_RATES
-                                  )}
-                                </span>
-                              </div>
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="text-slate-500">
-                                  {selectedEntity ? activeLimitFullName : 'Aggregated EMR'}
-                                </span>
-                                <span className="font-bold text-slate-900">
-                                  {formatCurrency(
-                                    activeMddMetrics.mddLimit,
-                                    true,
-                                    currency,
-                                    UNIT_FX_RATES
-                                  )}
-                                </span>
-                              </div>
-                              <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
-                                <span className="text-slate-500">Legroom</span>
-                                <span
-                                  className={`font-bold ${
-                                    activeMddMetrics.remainingLegroom < 0
-                                      ? 'text-red-600'
-                                      : 'text-[#007A76]'
-                                  }`}
-                                >
-                                  {formatCurrency(
-                                    activeMddMetrics.remainingLegroom,
-                                    true,
-                                    currency,
-                                    UNIT_FX_RATES
-                                  )}
-                                </span>
-                              </div>
+                            <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                              <span className="text-slate-500">Legroom</span>
+                              <span
+                                className={`font-bold ${
+                                  activeMddMetrics.remainingLegroom < 0
+                                    ? 'text-red-600'
+                                    : 'text-[#007A76]'
+                                }`}
+                              >
+                                {formatCurrency(
+                                  activeMddMetrics.remainingLegroom,
+                                  true,
+                                  currency,
+                                  UNIT_FX_RATES
+                                )}
+                              </span>
                             </div>
                           </div>
                         </motion.div>
                       </AnimatePresence>
                     </div>
 
-                    {/* Speedometer 2: Aggregated EMR / Entity Limit vs GERL */}
-                    <div className="bg-white border border-slate-200 rounded-2xl shadow-sm px-5 py-4">
+                    {/* Speedometer 3 (Rightmost): Aggregated EMR / Entity Limit vs GERL */}
+                    <div className="bg-white border border-slate-200 rounded-2xl shadow-sm px-5 py-4 flex flex-col">
                       <AnimatePresence mode="wait">
                         <motion.div
                           key={`gauge-gerl-${selectedEntity ?? 'GROUP'}`}
@@ -1751,10 +2288,11 @@ export default function App() {
                           animate={{ opacity: 1, y: 0 }}
                           exit={{ opacity: 0, y: -6 }}
                           transition={{ duration: 0.18 }}
+                          className="flex-1 flex flex-col justify-between"
                         >
-                          <div className="flex items-center justify-between text-xs pb-2 border-b border-slate-100">
-                            <div className="flex items-center gap-1.5">
-                              <span className="font-semibold text-slate-800">
+                          <div className="flex items-center justify-between gap-2 text-xs pb-2 border-b border-slate-100">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="font-semibold text-slate-800 truncate">
                                 {selectedEntity
                                   ? `${activeLimitFullName} vs GERL`
                                   : 'Aggregated EMR vs GERL'}
@@ -1778,73 +2316,72 @@ export default function App() {
                                 )}). Warning at 75%, breach at 100%.`}
                               />
                             </div>
-                            <div className="flex items-center gap-3">
-                              <span className={`font-semibold ${gerlHealthColorText}`}>
+                            <div className="flex items-center gap-2.5 shrink-0">
+                              <span className={`font-semibold whitespace-nowrap ${gerlHealthColorText}`}>
                                 {gerlHealthLabel}
                               </span>
                               <button
                                 type="button"
                                 onClick={() => setIsEditingLimitsInline(true)}
-                                className="font-semibold text-[#007A76] hover:underline cursor-pointer"
+                                className="font-semibold text-[#007A76] hover:underline whitespace-nowrap cursor-pointer"
                               >
                                 Edit
                               </button>
                             </div>
                           </div>
 
-                          <div className="mt-2 flex flex-col sm:flex-row sm:items-center gap-4">
-                            <div className="sm:w-[215px] shrink-0">
-                              <MddSpeedometer
-                                utilizationPct={gerlUtilizationPct}
-                                healthStatus={gerlHealthStatus}
-                                limitLabel={formatCurrency(
-                                  gerlDisplayLimit,
+                          <div className="mt-2.5 flex flex-col items-center">
+                            <MddSpeedometer
+                              utilizationPct={gerlUtilizationPct}
+                              healthStatus={gerlHealthStatus}
+                              limitLabel={formatCurrency(
+                                gerlDisplayLimit,
+                                true,
+                                currency,
+                                UNIT_FX_RATES
+                              )}
+                              ariaLabel={`Aggregated EMR vs GERL gauge at ${gerlUtilizationPct.toFixed(1)}%`}
+                            />
+                          </div>
+
+                          <div className="mt-3 pt-3 border-t border-slate-100 space-y-2 text-xs tabular-nums">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-slate-500">
+                                {selectedEntity ? activeLimitFullName : 'Aggregated EMR'}
+                              </span>
+                              <span className="font-bold text-slate-900">
+                                {formatCurrency(
+                                  activeScopeMddLimitDisplay,
                                   true,
                                   currency,
                                   UNIT_FX_RATES
                                 )}
-                              />
+                              </span>
                             </div>
-
-                            <div className="flex-1 min-w-0 space-y-2.5 text-xs tabular-nums sm:border-l sm:border-slate-100 sm:pl-4">
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="text-slate-500">
-                                  {selectedEntity ? activeLimitFullName : 'Aggregated EMR'}
-                                </span>
-                                <span className="font-bold text-slate-900">
-                                  {formatCurrency(
-                                    activeScopeMddLimitDisplay,
-                                    true,
-                                    currency,
-                                    UNIT_FX_RATES
-                                  )}
-                                </span>
-                              </div>
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="text-slate-500">
-                                  GERL (RM {(gerlMyr / 1_000_000_000).toFixed(2)}B)
-                                </span>
-                                <span className="font-bold text-[#007A76]">
-                                  {formatCurrency(gerlDisplayLimit, true, currency, UNIT_FX_RATES)}
-                                </span>
-                              </div>
-                              <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
-                                <span className="text-slate-500">GERL Headroom</span>
-                                <span
-                                  className={`font-bold ${
-                                    gerlHeadroomDisplay < 0
-                                      ? 'text-red-600'
-                                      : 'text-slate-700'
-                                  }`}
-                                >
-                                  {formatCurrency(
-                                    gerlHeadroomDisplay,
-                                    true,
-                                    currency,
-                                    UNIT_FX_RATES
-                                  )}
-                                </span>
-                              </div>
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-slate-500">
+                                GERL (RM {(gerlMyr / 1_000_000_000).toFixed(2)}B)
+                              </span>
+                              <span className="font-bold text-[#007A76]">
+                                {formatCurrency(gerlDisplayLimit, true, currency, UNIT_FX_RATES)}
+                              </span>
+                            </div>
+                            <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                              <span className="text-slate-500">GERL Headroom</span>
+                              <span
+                                className={`font-bold ${
+                                  gerlHeadroomDisplay < 0
+                                    ? 'text-red-600'
+                                    : 'text-slate-700'
+                                }`}
+                              >
+                                {formatCurrency(
+                                  gerlHeadroomDisplay,
+                                  true,
+                                  currency,
+                                  UNIT_FX_RATES
+                                )}
+                              </span>
                             </div>
                           </div>
                         </motion.div>
@@ -2202,6 +2739,8 @@ export default function App() {
                     statusFilter={statusFilter}
                     onStatusFilterChange={setStatusFilter}
                     currency={currency}
+                    chartView={chartView}
+                    onChartViewChange={setChartView}
                   />
 
                   {/* 4. Market Spot Price Ticker & Dynamic Price Cards under Historical P&L */}

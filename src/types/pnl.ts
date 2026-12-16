@@ -30,6 +30,7 @@ export interface PnlRecord {
   dateLabel: string; // e.g., "03 Dec"
   entity: string; // e.g., "PLL", "PETCO", "PEGT", "PLI", "PECL", "PRefChem"
   pnlToday: number;
+  unit?: CurrencyCode; // Reporting currency of pnlToday: USD, MYR, or CAD (defaults to USD)
   status: PnlStatusType;
   remarks: string;
 }
@@ -126,6 +127,13 @@ export interface WorkbookParseResult {
   warnings: string[];
   error: string | null;
   rowCountRaw: number;
+}
+
+export interface RiskLimitParseResult {
+  limits: Record<string, number>;
+  limitUnits: Record<string, CurrencyCode>;
+  matchedSheet: string | null;
+  error: string | null;
 }
 
 export type PllColumnGroup =
