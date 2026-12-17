@@ -189,18 +189,25 @@ function findColumnKey(
 
 function normalizeStatus(raw: unknown): PnlStatusType {
   const text = String(raw ?? '').trim().toLowerCase();
-  if (text.includes('unreal')) return 'Unrealized';
+  if (text === 'u' || text.includes('unreal')) return 'Unrealized';
   return 'Realized';
 }
 
 export function parseSpotPriceColumnHeader(rawHeader: string): SpotPriceColumn {
-  const trimmed = rawHeader.trim();
+  const trimmed = rawHeader.replace(/\s+/g, ' ').trim();
   const unitMatch = trimmed.match(/^(.*?)\s*\(([^)]+)\)\s*$/);
   if (unitMatch) {
     return {
       key: trimmed,
       label: unitMatch[1].trim(),
       unit: unitMatch[2].trim(),
+    };
+  }
+  if (/^[A-Z]{3}\s*\/\s*[A-Z]{3}$/i.test(trimmed)) {
+    return {
+      key: trimmed,
+      label: trimmed.replace(/\s+/g, ''),
+      unit: 'FX Rate',
     };
   }
   return {
@@ -210,13 +217,84 @@ export function parseSpotPriceColumnHeader(rawHeader: string): SpotPriceColumn {
   };
 }
 
+function sheetToObjectsFromHeaderRow(
+  worksheet: XLSX.WorkSheet,
+  scoreHeaderRow: (nonEmptyHeaders: string[]) => number
+): { headers: string[]; rows: Array<Record<string, unknown>> } {
+  const matrix = XLSX.utils.sheet_to_json<unknown[]>(worksheet, {
+    header: 1,
+    defval: '',
+    raw: true,
+  });
+
+  if (matrix.length === 0) {
+    return { headers: [], rows: [] };
+  }
+
+  let bestRowIdx = 0;
+  let bestScore = -1;
+  const maxScan = Math.min(matrix.length, 40);
+
+  for (let r = 0; r < maxScan; r++) {
+    const row = matrix[r] ?? [];
+    const nonEmpty = row
+      .map((cell) => String(cell ?? '').replace(/\s+/g, ' ').trim())
+      .filter((t) => t.length > 0);
+    if (nonEmpty.length === 0) continue;
+    const score = scoreHeaderRow(nonEmpty);
+    if (score > bestScore) {
+      bestScore = score;
+      bestRowIdx = r;
+    }
+  }
+
+  const headerSourceRow = matrix[bestRowIdx] ?? [];
+  const colMapping: Array<{ colIdx: number; key: string }> = [];
+  const seenHeaders = new Set<string>();
+
+  for (let c = 0; c < headerSourceRow.length; c++) {
+    const rawText = String(headerSourceRow[c] ?? '').replace(/\s+/g, ' ').trim();
+    if (!rawText) continue;
+    let uniqueKey = rawText;
+    let suffix = 2;
+    while (seenHeaders.has(uniqueKey)) {
+      uniqueKey = `${rawText}_${suffix++}`;
+    }
+    seenHeaders.add(uniqueKey);
+    colMapping.push({ colIdx: c, key: uniqueKey });
+  }
+
+  const headers = colMapping.map((m) => m.key);
+  const rows: Array<Record<string, unknown>> = [];
+
+  for (let r = bestRowIdx + 1; r < matrix.length; r++) {
+    const srcRow = matrix[r] ?? [];
+    const obj: Record<string, unknown> = {};
+    let hasAnyValue = false;
+
+    for (const { colIdx, key } of colMapping) {
+      const val = colIdx < srcRow.length ? srcRow[colIdx] : '';
+      obj[key] = val ?? '';
+      if (val !== '' && val !== null && val !== undefined) {
+        hasAnyValue = true;
+      }
+    }
+
+    if (hasAnyValue) {
+      rows.push(obj);
+    }
+  }
+
+  return { headers, rows };
+}
+
 export function readWorkbookFromBuffer(buffer: ArrayBuffer): XLSX.WorkBook {
   return XLSX.read(buffer, { type: 'array', cellDates: false });
 }
 
 export function parseWorkbookTab(
   workbook: XLSX.WorkBook,
-  targetTabName: string
+  targetTabName = 'Consolidated'
 ): WorkbookParseResult {
   const sheetNames = workbook.SheetNames ?? [];
   const trimmedTarget = targetTabName.trim();
@@ -238,9 +316,19 @@ export function parseWorkbookTab(
   }
 
   const worksheet = workbook.Sheets[matchedSheet];
-  const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(worksheet, {
-    defval: '',
-    raw: true,
+  const { headers, rows } = sheetToObjectsFromHeaderRow(worksheet, (cells) => {
+    const hasEod = Boolean(findColumnKey(cells, ['EOD', 'Date', 'As Of Date'], ['eod', 'date']));
+    const hasEntity = Boolean(
+      findColumnKey(cells, ['Trading Entity', 'Entity', 'Book'], ['tradingentity', 'entity'])
+    );
+    const hasPnl = Boolean(
+      findColumnKey(cells, ['P&L', 'P&L Today', 'PnL Today', 'PnL', 'Amount'], ['pnl', 'pl', 'profit'])
+    );
+    if (!hasEod) return 0;
+    let score = 1;
+    if (hasEntity) score += 1;
+    if (hasPnl) score += 1;
+    return score;
   });
 
   if (rows.length === 0) {
@@ -249,21 +337,28 @@ export function parseWorkbookTab(
       sheetNames,
       matchedSheet,
       warnings: [],
-      error: `Tab "${matchedSheet}" is empty. Expected columns: EOD, Trading Entity, P&L Today, Unit (USD/MYR/CAD), Status (Realized/Unrealized), Remarks.`,
+      error: `Tab "${matchedSheet}" is empty. Expected columns: EOD, Trading Entity, Company, Desk, Strategy, Physical / Paper, P&L, Unit (USD/MYR/CAD), Realized/Unrealized, Remarks.`,
       rowCountRaw: 0,
     };
   }
 
-  const headers = Object.keys(rows[0]);
   const eodCol = findColumnKey(headers, ['EOD', 'Date', 'As Of Date'], ['eod', 'date']);
   const entityCol = findColumnKey(
     headers,
     ['Trading Entity', 'Entity', 'Book'],
-    ['entity', 'trading']
+    ['tradingentity', 'entity', 'trading']
+  );
+  const companyCol = findColumnKey(headers, ['Company', 'Legal Entity'], ['company']);
+  const deskCol = findColumnKey(headers, ['Desk', 'Trading Desk'], ['desk']);
+  const strategyCol = findColumnKey(headers, ['Strategy', 'Book Strategy'], ['strategy']);
+  const physicalPaperCol = findColumnKey(
+    headers,
+    ['Physical / Paper', 'Physical/Paper'],
+    ['physicalpaper', 'physical']
   );
   const pnlCol = findColumnKey(
     headers,
-    ['P&L Today', 'PnL Today', 'P&L', 'PnL', 'Amount'],
+    ['P&L', 'P&L Today', 'PnL Today', 'PnL', 'Amount'],
     ['pnl', 'pl', 'profit']
   );
   const unitCol = findColumnKey(
@@ -273,8 +368,8 @@ export function parseWorkbookTab(
   );
   const statusCol = findColumnKey(
     headers,
-    ['Status (Realized/Unrealized)', 'Status', 'Type'],
-    ['status', 'realized']
+    ['Realized/Unrealized', 'Realized / Unrealized', 'Status (Realized/Unrealized)', 'Status'],
+    ['realizedunrealized', 'realized', 'status']
   );
   const remarksCol = findColumnKey(
     headers,
@@ -288,7 +383,7 @@ export function parseWorkbookTab(
       sheetNames,
       matchedSheet,
       warnings: [],
-      error: `Missing required columns in "${matchedSheet}". Found: [${headers.join(', ')}]. Expected: EOD, Trading Entity, P&L Today.`,
+      error: `Missing required columns in "${matchedSheet}". Found: [${headers.join(', ')}]. Expected: EOD, Trading Entity, P&L.`,
       rowCountRaw: rows.length,
     };
   }
@@ -298,7 +393,7 @@ export function parseWorkbookTab(
     warnings.push('No "Unit" column detected; defaulting P&L rows to USD.');
   }
   if (!statusCol) {
-    warnings.push('No "Status (Realized/Unrealized)" column detected; defaulting rows to Realized.');
+    warnings.push('No "Realized/Unrealized" column detected; defaulting rows to Realized.');
   }
 
   const records: PnlRecord[] = [];
@@ -314,11 +409,22 @@ export function parseWorkbookTab(
       return;
     }
 
+    const companyVal = companyCol ? String(row[companyCol] ?? '').trim() : '';
+    const deskVal = deskCol ? String(row[deskCol] ?? '').trim() : '';
+    const strategyVal = strategyCol ? String(row[strategyCol] ?? '').trim() : '';
+    const physicalPaperVal = physicalPaperCol
+      ? String(row[physicalPaperCol] ?? '').trim()
+      : '';
+
     records.push({
       id: `row-${index}-${parsedDate.dateKey}-${entityRaw}`,
       dateKey: parsedDate.dateKey,
       dateLabel: parsedDate.dateLabel,
       entity: entityRaw,
+      ...(companyVal ? { company: companyVal } : {}),
+      ...(deskVal ? { desk: deskVal } : {}),
+      ...(strategyVal ? { strategy: strategyVal } : {}),
+      ...(physicalPaperVal ? { physicalPaper: physicalPaperVal } : {}),
       pnlToday: pnlVal,
       unit: unitCol ? normalizeCurrencyUnit(row[unitCol], 'USD') : 'USD',
       status: statusCol ? normalizeStatus(row[statusCol]) : 'Realized',
@@ -336,7 +442,7 @@ export function parseWorkbookTab(
       sheetNames,
       matchedSheet,
       warnings,
-      error: `No valid P&L rows could be parsed from "${matchedSheet}". Verify that EOD dates, Trading Entity, and P&L Today values are populated.`,
+      error: `No valid P&L rows could be parsed from "${matchedSheet}". Verify that EOD dates, Trading Entity, and P&L values are populated.`,
       rowCountRaw: rows.length,
     };
   }
@@ -373,10 +479,14 @@ export function parsePriceDataTab(
   }
 
   const worksheet = workbook.Sheets[matchedSheet];
-  const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(worksheet, {
-    defval: '',
-    raw: true,
-  });
+  const { headers: allHeaders, rows: rawRows } = sheetToObjectsFromHeaderRow(
+    worksheet,
+    (cells) => {
+      const hasDate = Boolean(findColumnKey(cells, ['Date', 'EOD', 'As Of Date'], ['date', 'eod']));
+      if (!hasDate) return 0;
+      return cells.length >= 2 ? 2 : 1;
+    }
+  );
 
   if (rawRows.length === 0) {
     return {
@@ -386,11 +496,6 @@ export function parsePriceDataTab(
       error: `Tab "${matchedSheet}" is empty.`,
     };
   }
-
-  // Collect all headers across rows in case columns vary or have empty cells
-  const allHeaders = Array.from(
-    new Set(rawRows.flatMap((r) => Object.keys(r)))
-  ).filter((h) => !h.startsWith('__EMPTY'));
 
   const dateCol = findColumnKey(allHeaders, ['Date', 'EOD', 'As Of Date'], ['date', 'eod']);
 
@@ -448,6 +553,43 @@ export function parsePriceDataTab(
   };
 }
 
+export function extractFxRowsFromSpotPrices(
+  priceRows: SpotPriceRow[],
+  priceColumns: SpotPriceColumn[]
+): HistoricalFxRow[] {
+  const keys = priceColumns.map((c) => c.key);
+  const myrKey = findColumnKey(keys, ['USD/MYR', 'USD MYR', 'USDMYR', 'MYR'], ['usdmyr', 'myr']);
+  const cadKey = findColumnKey(keys, ['USD/CAD', 'USD CAD', 'USDCAD', 'CAD'], ['usdcad', 'cad']);
+
+  if (!myrKey && !cadKey) return [];
+
+  const sorted = priceRows.slice().sort((a, b) => a.dateKey.localeCompare(b.dateKey));
+  let lastMyr = 4.45;
+  let lastCad = 1.41;
+  const fxRows: HistoricalFxRow[] = [];
+
+  for (const row of sorted) {
+    const rawMyr = myrKey ? row.prices[myrKey] : null;
+    const rawCad = cadKey ? row.prices[cadKey] : null;
+    const validMyr = typeof rawMyr === 'number' && Number.isFinite(rawMyr) && rawMyr > 0 ? rawMyr : null;
+    const validCad = typeof rawCad === 'number' && Number.isFinite(rawCad) && rawCad > 0 ? rawCad : null;
+
+    if (validMyr === null && validCad === null) continue;
+    if (validMyr !== null) lastMyr = validMyr;
+    if (validCad !== null) lastCad = validCad;
+
+    fxRows.push({
+      id: `fx-price-${row.dateKey}`,
+      dateKey: row.dateKey,
+      dateLabel: row.dateLabel,
+      MYR: validMyr ?? lastMyr,
+      CAD: validCad ?? lastCad,
+    });
+  }
+
+  return fxRows;
+}
+
 export function parseFxDataTab(
   workbook: XLSX.WorkBook,
   fxTabName = 'FX Data'
@@ -470,9 +612,11 @@ export function parseFxDataTab(
   }
 
   const worksheet = workbook.Sheets[matchedSheet];
-  const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(worksheet, {
-    defval: '',
-    raw: true,
+  const { headers, rows: rawRows } = sheetToObjectsFromHeaderRow(worksheet, (cells) => {
+    const hasDate = Boolean(findColumnKey(cells, ['Date', 'EOD', 'As Of Date'], ['date', 'eod']));
+    const hasFx = Boolean(findColumnKey(cells, ['USD/MYR', 'USD/CAD', 'MYR', 'CAD'], ['myr', 'cad']));
+    if (!hasDate) return 0;
+    return hasFx ? 2 : 1;
   });
 
   if (rawRows.length === 0) {
@@ -483,7 +627,6 @@ export function parseFxDataTab(
     };
   }
 
-  const headers = Object.keys(rawRows[0]);
   const dateCol = findColumnKey(headers, ['Date', 'EOD', 'As Of Date'], ['date', 'eod']);
   const myrCol = findColumnKey(headers, ['USD/MYR', 'USD MYR', 'MYR'], ['myr']);
   const cadCol = findColumnKey(headers, ['USD/CAD', 'USD CAD', 'CAD'], ['cad']);
@@ -551,9 +694,14 @@ export function parseRiskLimitsTab(
   }
 
   const worksheet = workbook.Sheets[matchedSheet];
-  const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(worksheet, {
-    defval: '',
-    raw: true,
+  const { headers, rows: rawRows } = sheetToObjectsFromHeaderRow(worksheet, (cells) => {
+    const hasEntity = Boolean(
+      findColumnKey(cells, ['Trading Entity', 'Entity', 'Book'], ['entity', 'trading'])
+    );
+    const hasLimit = Boolean(
+      findColumnKey(cells, ['Limit', 'MDD Limit', 'Max Loss Limit', 'EMR'], ['limit', 'emr', 'mdd'])
+    );
+    return hasEntity && hasLimit ? 2 : hasEntity || hasLimit ? 1 : 0;
   });
 
   if (rawRows.length === 0) {
@@ -565,7 +713,6 @@ export function parseRiskLimitsTab(
     };
   }
 
-  const headers = Object.keys(rawRows[0]);
   const entityCol = findColumnKey(headers, ['Trading Entity', 'Entity', 'Book'], ['entity', 'trading']);
   const limitCol = findColumnKey(headers, ['Limit', 'MDD Limit', 'Max Loss Limit', 'EMR'], ['limit', 'emr', 'mdd']);
   const unitCol = findColumnKey(headers, ['Unit', 'Currency', 'CCY'], ['unit', 'currency', 'ccy']);
@@ -600,65 +747,119 @@ export function parseRiskLimitsTab(
 
 export function downloadExcelTemplate(
   records: PnlRecord[],
-  tabName = 'Test Template',
+  tabName = 'Consolidated',
   priceRows: SpotPriceRow[] = [],
   priceColumns: SpotPriceColumn[] = [],
   priceTabName = 'Price Data',
   fxRows: HistoricalFxRow[] = [],
-  fxTabName = 'FX Data',
+  _fxTabName = 'FX Data',
   entityLimits?: Record<string, number>,
   entityLimitUnits?: Record<string, CurrencyCode>,
   limitsTabName = 'Risk Limits'
 ): void {
-  const sheetRows = records.map((r) => ({
-    EOD: r.dateLabel.replace(' ', '-'),
-    'Trading Entity': r.entity,
-    'P&L Today': r.pnlToday,
-    Unit: r.unit ?? 'USD',
-    'Status (Realized/Unrealized)': r.status,
-    Remarks: r.remarks,
-  }));
+  const sheetRows =
+    records.length > 0
+      ? records.map((r) => ({
+          EOD: r.dateLabel.replace(' ', '-'),
+          'Trading Entity': r.entity,
+          Company: r.company ?? r.entity,
+          Desk: r.desk ?? '',
+          Strategy: r.strategy ?? '',
+          'Physical / Paper': r.physicalPaper ?? '',
+          'P&L': r.pnlToday,
+          Unit: r.unit ?? 'USD',
+          'Realized/Unrealized': r.status,
+          Remarks: r.remarks,
+        }))
+      : [
+          {
+            EOD: '04-Dec',
+            'Trading Entity': 'PETCO',
+            Company: 'PETCO',
+            Desk: '',
+            Strategy: '',
+            'Physical / Paper': 'Physical',
+            'P&L': 0,
+            Unit: 'USD',
+            'Realized/Unrealized': 'Realized',
+            Remarks: '',
+          },
+        ];
 
-  const worksheet = XLSX.utils.json_to_sheet(sheetRows);
+  // Consolidated headers at B2:K2 so P&L data starts at B3
+  const worksheet = XLSX.utils.aoa_to_sheet([]);
+  XLSX.utils.sheet_add_json(worksheet, sheetRows, { origin: 'B2' });
   worksheet['!cols'] = [
+    { wch: 4 },
     { wch: 12 },
     { wch: 16 },
+    { wch: 14 },
+    { wch: 14 },
     { wch: 18 },
+    { wch: 16 },
+    { wch: 16 },
     { wch: 10 },
-    { wch: 28 },
-    { wch: 42 },
+    { wch: 20 },
+    { wch: 40 },
   ];
 
   const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(workbook, worksheet, tabName || 'Test Template');
+  XLSX.utils.book_append_sheet(workbook, worksheet, tabName || 'Consolidated');
 
-  if (priceRows.length > 0 && priceColumns.length > 0) {
-    const priceSheetRows = priceRows.map((row) => {
+  // Build unified Price Data tab starting at A1 (data at A2+), including USD/CAD & USD/MYR
+  const exportPriceCols = [...priceColumns];
+  const hasCadCol = exportPriceCols.some((c) => normalizeHeader(c.key).includes('cad'));
+  const hasMyrCol = exportPriceCols.some((c) => normalizeHeader(c.key).includes('myr'));
+  if (!hasCadCol) {
+    exportPriceCols.push({ key: 'USD/CAD', label: 'USD/CAD', unit: 'FX Rate' });
+  }
+  if (!hasMyrCol) {
+    exportPriceCols.push({ key: 'USD/MYR', label: 'USD/MYR', unit: 'FX Rate' });
+  }
+
+  const fxByDate = new Map(fxRows.map((f) => [f.dateKey, f]));
+  const priceDateKeys = new Set(priceRows.map((p) => p.dateKey));
+  const mergedPriceRows = [...priceRows];
+
+  for (const fx of fxRows) {
+    if (!priceDateKeys.has(fx.dateKey)) {
+      mergedPriceRows.push({
+        id: `sp-fx-${fx.dateKey}`,
+        dateKey: fx.dateKey,
+        dateLabel: fx.dateLabel,
+        prices: {
+          'USD/CAD': fx.CAD,
+          'USD/MYR': fx.MYR,
+        },
+      });
+    }
+  }
+
+  mergedPriceRows.sort((a, b) => a.dateKey.localeCompare(b.dateKey));
+
+  if (mergedPriceRows.length > 0 && exportPriceCols.length > 0) {
+    const priceSheetRows = mergedPriceRows.map((row) => {
+      const fx = fxByDate.get(row.dateKey);
       const obj: Record<string, string | number | null> = {
         Date: row.dateLabel.replace(' ', '-'),
       };
-      for (const col of priceColumns) {
-        obj[col.key] = row.prices[col.key] ?? null;
+      for (const col of exportPriceCols) {
+        const normKey = normalizeHeader(col.key);
+        let val = row.prices[col.key] ?? null;
+        if (val === null && fx) {
+          if (normKey === 'usdcad') val = fx.CAD;
+          else if (normKey === 'usdmyr') val = fx.MYR;
+        }
+        obj[col.key] = val;
       }
       return obj;
     });
     const priceWs = XLSX.utils.json_to_sheet(priceSheetRows);
     priceWs['!cols'] = [
       { wch: 12 },
-      ...priceColumns.map((c) => ({ wch: Math.max(16, c.key.length + 3) })),
+      ...exportPriceCols.map((c) => ({ wch: Math.max(14, c.key.length + 3) })),
     ];
     XLSX.utils.book_append_sheet(workbook, priceWs, priceTabName || 'Price Data');
-  }
-
-  if (fxRows.length > 0) {
-    const fxSheetRows = fxRows.map((row) => ({
-      Date: row.dateLabel.replace(' ', '-'),
-      'USD/MYR': row.MYR,
-      'USD/CAD': row.CAD,
-    }));
-    const fxWs = XLSX.utils.json_to_sheet(fxSheetRows);
-    fxWs['!cols'] = [{ wch: 12 }, { wch: 14 }, { wch: 14 }];
-    XLSX.utils.book_append_sheet(workbook, fxWs, fxTabName || 'FX Data');
   }
 
   if (entityLimits && Object.keys(entityLimits).length > 0) {

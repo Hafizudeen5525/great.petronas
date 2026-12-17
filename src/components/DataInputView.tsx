@@ -109,6 +109,10 @@ interface DataInputViewProps {
       status?: PnlStatusType;
       unit?: CurrencyCode;
       entity: string;
+      company?: string;
+      desk?: string;
+      strategy?: string;
+      physicalPaper?: string;
       pnlToday: number;
       remarks: string;
     }>
@@ -663,12 +667,18 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
       }
     }
 
-    // 2. Structured Table with Header Row (e.g. "EOD | Entity | P&L Today | Unit | Status | Remarks")
+    // 2. Structured Table with Header Row (e.g. Consolidated 10-col or 6-col table)
     const headerLower = headerRow.map((h) => h.toLowerCase());
     const idxDate = headerLower.findIndex((h) => h === 'eod' || h.includes('date'));
     const idxEntity = headerLower.findIndex((h) => h.includes('entity') || h.includes('book') || h.includes('portfolio'));
+    const idxCompany = headerLower.findIndex((h) => h === 'company' || h.includes('legal entity'));
+    const idxDesk = headerLower.findIndex((h) => h === 'desk' || h.includes('trading desk'));
+    const idxStrategy = headerLower.findIndex((h) => h === 'strategy' || h.includes('strategy'));
+    const idxPhysicalPaper = headerLower.findIndex((h) => h.includes('physical'));
     const idxUnit = headerLower.findIndex((h) => h === 'unit' || h.includes('currency') || h === 'ccy' || h === 'curr');
-    const idxStatus = headerLower.findIndex((h) => h.includes('status') || h === 'type');
+    const idxStatus = headerLower.findIndex(
+      (h) => h.includes('realized') || h.includes('status') || (h === 'type' && !h.includes('physical'))
+    );
     const idxAmount = headerLower.findIndex(
       (h) => h.includes('p&l') || h.includes('pnl') || h.includes('amount') || h.includes('mtm') || h === 'value'
     );
@@ -680,6 +690,10 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
         status: PnlStatusType;
         unit: CurrencyCode;
         entity: string;
+        company?: string;
+        desk?: string;
+        strategy?: string;
+        physicalPaper?: string;
         pnlToday: number;
         remarks: string;
       }> = [];
@@ -688,9 +702,17 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
         const entVal = idxEntity !== -1 ? (row[idxEntity] ?? '').trim() : '';
         const amtNum = idxAmount !== -1 ? parseExcelNumericValue(row[idxAmount] ?? '') : null;
         if (!entVal || amtNum === null) continue;
+        const companyVal = idxCompany !== -1 ? (row[idxCompany] ?? '').trim() : '';
+        const deskVal = idxDesk !== -1 ? (row[idxDesk] ?? '').trim() : '';
+        const strategyVal = idxStrategy !== -1 ? (row[idxStrategy] ?? '').trim() : '';
+        const physPaperVal = idxPhysicalPaper !== -1 ? (row[idxPhysicalPaper] ?? '').trim() : '';
         mapped.push({
           dateRaw: idxDate !== -1 && (row[idxDate] ?? '').trim() ? row[idxDate].trim() : newPnlDate,
           entity: entVal,
+          ...(companyVal ? { company: companyVal } : {}),
+          ...(deskVal ? { desk: deskVal } : {}),
+          ...(strategyVal ? { strategy: strategyVal } : {}),
+          ...(physPaperVal ? { physicalPaper: physPaperVal } : {}),
           unit:
             idxUnit !== -1
               ? normalizeCurrencyUnit(row[idxUnit] ?? '', newPnlUnit)
@@ -728,6 +750,47 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
     const col1IsNum = parseExcelNumericValue(first[1] ?? '') !== null;
     const isCurrencyCell = (s: string) => /^(usd|myr|cad|rm|c\$|us\$|\$)$/i.test(s.trim());
     const isStatusCell = (s: string) => /^(r|u|realized|unrealized)$/i.test(s.trim());
+
+    // Smart detection for 10-column Consolidated layout pasted directly from B3+:
+    // [0: EOD, 1: Trading Entity, 2: Company, 3: Desk, 4: Strategy, 5: Physical / Paper, 6: P&L, 7: Unit, 8: Realized/Unrealized, 9: Remarks]
+    if (
+      startColIdx === 0 &&
+      col0IsDate &&
+      maxCols >= 9 &&
+      parseExcelNumericValue(first[6] ?? '') !== null &&
+      (isCurrencyCell(first[7] ?? '') || isStatusCell(first[8] ?? ''))
+    ) {
+      const mapped = matrix
+        .map((r) => {
+          const num = parseExcelNumericValue(r[6] ?? '');
+          const ent = (r[1] ?? '').trim();
+          if (!ent || num === null) return null;
+          const companyVal = (r[2] ?? '').trim();
+          const deskVal = (r[3] ?? '').trim();
+          const strategyVal = (r[4] ?? '').trim();
+          const physPaperVal = (r[5] ?? '').trim();
+          return {
+            dateRaw: (r[0] ?? '').trim() || newPnlDate,
+            entity: ent,
+            ...(companyVal ? { company: companyVal } : {}),
+            ...(deskVal ? { desk: deskVal } : {}),
+            ...(strategyVal ? { strategy: strategyVal } : {}),
+            ...(physPaperVal ? { physicalPaper: physPaperVal } : {}),
+            pnlToday: num * unitMultiplier,
+            unit: normalizeCurrencyUnit(r[7] ?? '', newPnlUnit),
+            status: normalizeBatchStatus(r[8] ?? '', newPnlStatus),
+            remarks: (r[9] ?? '').trim(),
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => x !== null);
+      if (mapped.length > 0) {
+        setUndoSnapshot(priorSnapshot);
+        const count = onAddPnlBatch(newPnlDate, newPnlStatus, mapped);
+        return {
+          message: `Updated/added ${count} Consolidated rows.`,
+        };
+      }
+    }
 
     // Smart shift when user pastes "Entity | P&L | (Unit) | (Status) | (Remarks)" starting on column 0 (EOD)
     if (startColIdx === 0 && maxCols >= 2 && !col0IsDate && col1IsNum) {
@@ -1133,7 +1196,7 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
                   Import Excel Workbook
                 </h2>
                 <InfoTip
-                  text={`Reads P&L from "${targetTabName}", Spot Prices from "${priceTabName}", and Historical FX from "${fxTabName}".`}
+                  text={`Reads P&L from "${targetTabName}" (B3+) and Spot Prices + FX (USD/CAD, USD/MYR) from "${priceTabName}" (A2+).`}
                 />
               </div>
               <p className="text-xs text-slate-500 mt-1">
@@ -1272,7 +1335,7 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
                       type="text"
                       value={tabDraft}
                       onChange={(e) => setTabDraft(e.target.value)}
-                      placeholder="Test Template"
+                      placeholder="Consolidated"
                       className="w-full px-3 py-2 text-xs font-medium bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:bg-white focus:border-[#00A19C]"
                     />
                   </div>
@@ -1831,6 +1894,18 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
                                 }}
                                 className="w-28 px-2 py-1 text-xs font-semibold text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:border-[#00A19C]"
                               />
+                              {(row.desk || row.strategy || row.physicalPaper) && (
+                                <span
+                                  className="block mt-0.5 text-[10px] text-slate-400 truncate max-w-[112px]"
+                                  title={[row.company, row.desk, row.strategy, row.physicalPaper]
+                                    .filter(Boolean)
+                                    .join(' · ')}
+                                >
+                                  {[row.desk, row.strategy, row.physicalPaper]
+                                    .filter(Boolean)
+                                    .join(' · ')}
+                                </span>
+                              )}
                             </td>
                             <td className="py-1.5 px-2 text-right whitespace-nowrap">
                               <div className="inline-flex items-center gap-2">

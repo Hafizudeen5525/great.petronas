@@ -250,15 +250,17 @@ export function formatSignedSpotPrice(value: number, decimals = 2): string {
 }
 
 function detectDecimals(values: number[]): number {
+  let maxDec = 2;
   for (const val of values) {
     const str = String(val);
     const dotIdx = str.indexOf('.');
     if (dotIdx !== -1) {
       const frac = str.slice(dotIdx + 1).replace(/0+$/, '');
-      if (frac.length >= 3) return 3;
+      if (frac.length >= 4) return 4;
+      if (frac.length === 3) maxDec = 3;
     }
   }
-  return 2;
+  return maxDec;
 }
 
 export function computeSpotPriceSummaries(

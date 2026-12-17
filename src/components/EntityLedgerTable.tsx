@@ -39,6 +39,14 @@ export const EntityLedgerTable: React.FC<EntityLedgerTableProps> = ({
   const [sortField, setSortField] = useState<SortField>('date');
   const [sortAsc, setSortAsc] = useState(false);
 
+  const hasSubBookCols = useMemo(
+    () =>
+      records.some(
+        (r) => Boolean(r.company || r.desk || r.strategy || r.physicalPaper)
+      ),
+    [records]
+  );
+
   const filteredRows = useMemo(() => {
     const q = query.trim().toLowerCase();
     return records
@@ -49,6 +57,10 @@ export const EntityLedgerTable: React.FC<EntityLedgerTableProps> = ({
           const rowUnit = (r.unit ?? 'USD').toLowerCase();
           const matches =
             r.entity.toLowerCase().includes(q) ||
+            (r.company ?? '').toLowerCase().includes(q) ||
+            (r.desk ?? '').toLowerCase().includes(q) ||
+            (r.strategy ?? '').toLowerCase().includes(q) ||
+            (r.physicalPaper ?? '').toLowerCase().includes(q) ||
             r.dateLabel.toLowerCase().includes(q) ||
             r.remarks.toLowerCase().includes(q) ||
             r.status.toLowerCase().includes(q) ||
@@ -126,7 +138,7 @@ export const EntityLedgerTable: React.FC<EntityLedgerTableProps> = ({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Filter by date, entity, or remarks..."
+            placeholder="Filter by date, entity, desk, or remarks..."
             className="w-full pl-9 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:border-[#00A19C] focus:ring-2 focus:ring-[#00A19C]/20"
           />
         </div>
@@ -156,14 +168,22 @@ export const EntityLedgerTable: React.FC<EntityLedgerTableProps> = ({
                   <ArrowUpDown className="w-3 h-3" />
                 </button>
               </th>
-              <th className="py-2.5 px-4 whitespace-nowrap">Status</th>
+              {hasSubBookCols && (
+                <>
+                  <th className="py-2.5 px-4 whitespace-nowrap">Company</th>
+                  <th className="py-2.5 px-4 whitespace-nowrap">Desk</th>
+                  <th className="py-2.5 px-4 whitespace-nowrap">Strategy</th>
+                  <th className="py-2.5 px-4 whitespace-nowrap">Physical / Paper</th>
+                </>
+              )}
+              <th className="py-2.5 px-4 whitespace-nowrap">Realized/Unrealized</th>
               <th className="py-2.5 px-4 text-right whitespace-nowrap">
                 <button
                   type="button"
                   onClick={() => toggleSort('pnl')}
                   className="inline-flex items-center gap-1 hover:text-slate-900 ml-auto cursor-pointer"
                 >
-                  P&amp;L Today ({currency})
+                  P&amp;L ({currency})
                   <ArrowUpDown className="w-3 h-3" />
                 </button>
               </th>
@@ -174,7 +194,7 @@ export const EntityLedgerTable: React.FC<EntityLedgerTableProps> = ({
           <tbody className="divide-y divide-slate-100 text-xs">
             {filteredRows.length === 0 ? (
               <tr>
-                <td colSpan={6} className="py-10 text-center text-slate-500">
+                <td colSpan={hasSubBookCols ? 10 : 6} className="py-10 text-center text-slate-500">
                   No ledger rows match your active filter.
                 </td>
               </tr>
@@ -210,6 +230,22 @@ export const EntityLedgerTable: React.FC<EntityLedgerTableProps> = ({
                     <td className="py-2.5 px-4 font-semibold text-slate-900 whitespace-nowrap">
                       {row.entity}
                     </td>
+                    {hasSubBookCols && (
+                      <>
+                        <td className="py-2.5 px-4 text-slate-700 whitespace-nowrap">
+                          {row.company || '—'}
+                        </td>
+                        <td className="py-2.5 px-4 text-slate-700 whitespace-nowrap">
+                          {row.desk || '—'}
+                        </td>
+                        <td className="py-2.5 px-4 text-slate-700 whitespace-nowrap">
+                          {row.strategy || '—'}
+                        </td>
+                        <td className="py-2.5 px-4 text-slate-700 whitespace-nowrap">
+                          {row.physicalPaper || '—'}
+                        </td>
+                      </>
+                    )}
                     <td className="py-2.5 px-4 whitespace-nowrap">
                       <span
                         className={

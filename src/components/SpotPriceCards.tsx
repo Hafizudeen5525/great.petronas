@@ -225,7 +225,13 @@ export const SpotPriceCards: React.FC<SpotPriceCardsProps> = ({
           No spot price data loaded.
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div
+          className={`grid grid-cols-1 sm:grid-cols-2 gap-4 ${
+            summaries.length === 3 || summaries.length === 5 || summaries.length === 6
+              ? 'lg:grid-cols-3'
+              : 'lg:grid-cols-4'
+          }`}
+        >
           {summaries.map((item) => (
             <SpotPriceCard key={item.key} item={item} />
           ))}

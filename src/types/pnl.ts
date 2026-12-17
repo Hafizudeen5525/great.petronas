@@ -29,6 +29,10 @@ export interface PnlRecord {
   dateKey: string; // YYYY-MM-DD for accurate chronological sorting
   dateLabel: string; // e.g., "03 Dec"
   entity: string; // e.g., "PLL", "PETCO", "PEGT", "PLI", "PECL", "PRefChem"
+  company?: string;
+  desk?: string;
+  strategy?: string;
+  physicalPaper?: string;
   pnlToday: number;
   unit?: CurrencyCode; // Reporting currency of pnlToday: USD, MYR, or CAD (defaults to USD)
   status: PnlStatusType;

@@ -408,159 +408,31 @@ export const DEFAULT_SAMPLE_PRICE_COLUMNS: SpotPriceColumn[] = [
     unit: 'USD/bbl',
   },
   {
-    key: 'Dated Brent (USD/bbl)',
-    label: 'Dated Brent',
+    key: 'ICE Brent (USD/bbl)',
+    label: 'ICE Brent',
     unit: 'USD/bbl',
   },
   {
-    key: 'AECO (CAD/GJ)',
+    key: 'AECO (USD/MMBtu)',
     label: 'AECO',
-    unit: 'CAD/GJ',
+    unit: 'USD/MMBtu',
   },
   {
     key: 'JKM (USD/MMBtu)',
     label: 'JKM',
     unit: 'USD/MMBtu',
   },
-];
-
-const EXACT_RECENT_PRICE_ROWS: SpotPriceRow[] = [
   {
-    id: 'sp-2026-11-26',
-    dateKey: '2026-11-26',
-    dateLabel: '26 Nov',
-    prices: {
-      'Gasoil Brent Cracks (USD/bbl)': 44.12,
-      'Dated Brent (USD/bbl)': 99.45,
-      'AECO (CAD/GJ)': 2.18,
-      'JKM (USD/MMBtu)': 10.185,
-    },
+    key: 'USD/CAD',
+    label: 'USD/CAD',
+    unit: 'FX Rate',
   },
   {
-    id: 'sp-2026-11-27',
-    dateKey: '2026-11-27',
-    dateLabel: '27 Nov',
-    prices: {
-      'Gasoil Brent Cracks (USD/bbl)': 44.85,
-      'Dated Brent (USD/bbl)': 100.28,
-      'AECO (CAD/GJ)': 2.24,
-      'JKM (USD/MMBtu)': 10.290,
-    },
-  },
-  {
-    id: 'sp-2026-11-30',
-    dateKey: '2026-11-30',
-    dateLabel: '30 Nov',
-    prices: {
-      'Gasoil Brent Cracks (USD/bbl)': 45.30,
-      'Dated Brent (USD/bbl)': 101.10,
-      'AECO (CAD/GJ)': 2.21,
-      'JKM (USD/MMBtu)': 10.365,
-    },
-  },
-  {
-    id: 'sp-2026-12-01',
-    dateKey: '2026-12-01',
-    dateLabel: '01 Dec',
-    prices: {
-      'Gasoil Brent Cracks (USD/bbl)': 45.92,
-      'Dated Brent (USD/bbl)': 101.84,
-      'AECO (CAD/GJ)': 2.29,
-      'JKM (USD/MMBtu)': 10.440,
-    },
-  },
-  {
-    id: 'sp-2026-12-02',
-    dateKey: '2026-12-02',
-    dateLabel: '02 Dec',
-    prices: {
-      'Gasoil Brent Cracks (USD/bbl)': 46.46,
-      'Dated Brent (USD/bbl)': 102.51,
-      'AECO (CAD/GJ)': 2.34,
-      'JKM (USD/MMBtu)': 10.505,
-    },
-  },
-  {
-    id: 'sp-2026-12-03',
-    dateKey: '2026-12-03',
-    dateLabel: '03 Dec',
-    prices: {
-      'Gasoil Brent Cracks (USD/bbl)': 46.24,
-      'Dated Brent (USD/bbl)': 101.69,
-      'AECO (CAD/GJ)': 2.31,
-      'JKM (USD/MMBtu)': 10.685,
-    },
-  },
-  {
-    id: 'sp-2026-12-04',
-    dateKey: '2026-12-04',
-    dateLabel: '04 Dec',
-    prices: {
-      'Gasoil Brent Cracks (USD/bbl)': 46.58,
-      'Dated Brent (USD/bbl)': 102.15,
-      'AECO (CAD/GJ)': 2.38,
-      'JKM (USD/MMBtu)': 10.740,
-    },
+    key: 'USD/MYR',
+    label: 'USD/MYR',
+    unit: 'FX Rate',
   },
 ];
-
-function generateSimulatedPriceRows(): SpotPriceRow[] {
-  const days = getBusinessDays(2026, 7, 3, 2026, 10, 25); // 03 Aug 2026 .. 25 Nov 2026
-  const n = days.length;
-
-  const historicalRows: SpotPriceRow[] = days.map((day, idx) => {
-    const t = n > 1 ? idx / (n - 1) : 1;
-    const damp = Math.sin(Math.PI * t);
-
-    const gasoil = round2(
-      38.4 +
-        5.5 * t +
-        3.2 * gaussianBump(t, 0.45, 0.18) -
-        1.4 * gaussianBump(t, 0.78, 0.12) +
-        0.55 * Math.sin(idx * 0.65) * damp
-    );
-
-    const brent = round2(
-      91.8 +
-        7.3 * t +
-        6.8 * gaussianBump(t, 0.43, 0.17) -
-        2.9 * gaussianBump(t, 0.79, 0.12) +
-        0.95 * Math.sin(idx * 0.74 + 0.5) * damp
-    );
-
-    const aeco = round2(
-      1.72 +
-        0.44 * t +
-        0.31 * gaussianBump(t, 0.48, 0.19) -
-        0.14 * gaussianBump(t, 0.77, 0.13) +
-        0.06 * Math.sin(idx * 0.82 + 1.1) * damp
-    );
-
-    const jkm = round3(
-      8.95 +
-        1.20 * t +
-        0.92 * gaussianBump(t, 0.42, 0.16) -
-        0.36 * gaussianBump(t, 0.76, 0.12) +
-        0.11 * Math.sin(idx * 0.68 + 0.9) * damp
-    );
-
-    return {
-      id: `sp-${day.dateKey}`,
-      dateKey: day.dateKey,
-      dateLabel: day.dateLabel,
-      prices: {
-        'Gasoil Brent Cracks (USD/bbl)': gasoil,
-        'Dated Brent (USD/bbl)': brent,
-        'AECO (CAD/GJ)': aeco,
-        'JKM (USD/MMBtu)': jkm,
-      },
-    };
-  });
-
-  return [...historicalRows, ...EXACT_RECENT_PRICE_ROWS];
-}
-
-export const DEFAULT_SAMPLE_PRICE_ROWS: SpotPriceRow[] = generateSimulatedPriceRows();
 
 function generateSimulatedFxRows(): HistoricalFxRow[] {
   const days = getBusinessDays(2026, 7, 3, 2026, 11, 4); // 03 Aug 2026 .. 04 Dec 2026
@@ -605,3 +477,161 @@ function generateSimulatedFxRows(): HistoricalFxRow[] {
 }
 
 export const DEFAULT_SAMPLE_FX_ROWS: HistoricalFxRow[] = generateSimulatedFxRows();
+
+const fxLookupByDate = new Map(DEFAULT_SAMPLE_FX_ROWS.map((r) => [r.dateKey, r]));
+
+const EXACT_RECENT_PRICE_ROWS: SpotPriceRow[] = [
+  {
+    id: 'sp-2026-11-26',
+    dateKey: '2026-11-26',
+    dateLabel: '26 Nov',
+    prices: {
+      'Gasoil Brent Cracks (USD/bbl)': 44.12,
+      'ICE Brent (USD/bbl)': 99.45,
+      'AECO (USD/MMBtu)': 2.18,
+      'JKM (USD/MMBtu)': 10.185,
+      'USD/CAD': fxLookupByDate.get('2026-11-26')?.CAD ?? 1.40,
+      'USD/MYR': fxLookupByDate.get('2026-11-26')?.MYR ?? 4.44,
+    },
+  },
+  {
+    id: 'sp-2026-11-27',
+    dateKey: '2026-11-27',
+    dateLabel: '27 Nov',
+    prices: {
+      'Gasoil Brent Cracks (USD/bbl)': 44.85,
+      'ICE Brent (USD/bbl)': 100.28,
+      'AECO (USD/MMBtu)': 2.24,
+      'JKM (USD/MMBtu)': 10.290,
+      'USD/CAD': fxLookupByDate.get('2026-11-27')?.CAD ?? 1.40,
+      'USD/MYR': fxLookupByDate.get('2026-11-27')?.MYR ?? 4.44,
+    },
+  },
+  {
+    id: 'sp-2026-11-30',
+    dateKey: '2026-11-30',
+    dateLabel: '30 Nov',
+    prices: {
+      'Gasoil Brent Cracks (USD/bbl)': 45.30,
+      'ICE Brent (USD/bbl)': 101.10,
+      'AECO (USD/MMBtu)': 2.21,
+      'JKM (USD/MMBtu)': 10.365,
+      'USD/CAD': fxLookupByDate.get('2026-11-30')?.CAD ?? 1.41,
+      'USD/MYR': fxLookupByDate.get('2026-11-30')?.MYR ?? 4.45,
+    },
+  },
+  {
+    id: 'sp-2026-12-01',
+    dateKey: '2026-12-01',
+    dateLabel: '01 Dec',
+    prices: {
+      'Gasoil Brent Cracks (USD/bbl)': 45.92,
+      'ICE Brent (USD/bbl)': 101.84,
+      'AECO (USD/MMBtu)': 2.29,
+      'JKM (USD/MMBtu)': 10.440,
+      'USD/CAD': fxLookupByDate.get('2026-12-01')?.CAD ?? 1.41,
+      'USD/MYR': fxLookupByDate.get('2026-12-01')?.MYR ?? 4.45,
+    },
+  },
+  {
+    id: 'sp-2026-12-02',
+    dateKey: '2026-12-02',
+    dateLabel: '02 Dec',
+    prices: {
+      'Gasoil Brent Cracks (USD/bbl)': 46.46,
+      'ICE Brent (USD/bbl)': 102.51,
+      'AECO (USD/MMBtu)': 2.34,
+      'JKM (USD/MMBtu)': 10.505,
+      'USD/CAD': 1.40,
+      'USD/MYR': 4.44,
+    },
+  },
+  {
+    id: 'sp-2026-12-03',
+    dateKey: '2026-12-03',
+    dateLabel: '03 Dec',
+    prices: {
+      'Gasoil Brent Cracks (USD/bbl)': 46.24,
+      'ICE Brent (USD/bbl)': 101.69,
+      'AECO (USD/MMBtu)': 2.31,
+      'JKM (USD/MMBtu)': 10.685,
+      'USD/CAD': 1.41,
+      'USD/MYR': 4.46,
+    },
+  },
+  {
+    id: 'sp-2026-12-04',
+    dateKey: '2026-12-04',
+    dateLabel: '04 Dec',
+    prices: {
+      'Gasoil Brent Cracks (USD/bbl)': 46.58,
+      'ICE Brent (USD/bbl)': 102.15,
+      'AECO (USD/MMBtu)': 2.38,
+      'JKM (USD/MMBtu)': 10.740,
+      'USD/CAD': 1.41,
+      'USD/MYR': 4.45,
+    },
+  },
+];
+
+function generateSimulatedPriceRows(): SpotPriceRow[] {
+  const days = getBusinessDays(2026, 7, 3, 2026, 10, 25); // 03 Aug 2026 .. 25 Nov 2026
+  const n = days.length;
+
+  const historicalRows: SpotPriceRow[] = days.map((day, idx) => {
+    const t = n > 1 ? idx / (n - 1) : 1;
+    const damp = Math.sin(Math.PI * t);
+
+    const gasoil = round2(
+      38.4 +
+        5.5 * t +
+        3.2 * gaussianBump(t, 0.45, 0.18) -
+        1.4 * gaussianBump(t, 0.78, 0.12) +
+        0.55 * Math.sin(idx * 0.65) * damp
+    );
+
+    const brent = round2(
+      91.8 +
+        7.3 * t +
+        6.8 * gaussianBump(t, 0.43, 0.17) -
+        2.9 * gaussianBump(t, 0.79, 0.12) +
+        0.95 * Math.sin(idx * 0.74 + 0.5) * damp
+    );
+
+    const aeco = round2(
+      1.72 +
+        0.44 * t +
+        0.31 * gaussianBump(t, 0.48, 0.19) -
+        0.14 * gaussianBump(t, 0.77, 0.13) +
+        0.06 * Math.sin(idx * 0.82 + 1.1) * damp
+    );
+
+    const jkm = round3(
+      8.95 +
+        1.20 * t +
+        0.92 * gaussianBump(t, 0.42, 0.16) -
+        0.36 * gaussianBump(t, 0.76, 0.12) +
+        0.11 * Math.sin(idx * 0.68 + 0.9) * damp
+    );
+
+    const fxDay = fxLookupByDate.get(day.dateKey);
+
+    return {
+      id: `sp-${day.dateKey}`,
+      dateKey: day.dateKey,
+      dateLabel: day.dateLabel,
+      prices: {
+        'Gasoil Brent Cracks (USD/bbl)': gasoil,
+        'ICE Brent (USD/bbl)': brent,
+        'AECO (USD/MMBtu)': aeco,
+        'JKM (USD/MMBtu)': jkm,
+        'USD/CAD': fxDay?.CAD ?? 1.40,
+        'USD/MYR': fxDay?.MYR ?? 4.44,
+      },
+    };
+  });
+
+  return [...historicalRows, ...EXACT_RECENT_PRICE_ROWS];
+}
+
+export const DEFAULT_SAMPLE_PRICE_ROWS: SpotPriceRow[] = generateSimulatedPriceRows();

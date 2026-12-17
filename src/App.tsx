@@ -63,6 +63,7 @@ import {
   getLimitHealthStatus,
 } from './utils/pnlCalculations';
 import {
+  extractFxRowsFromSpotPrices,
   parseEodDate,
   parseFxDataTab,
   parsePriceDataTab,
@@ -159,7 +160,7 @@ export default function App() {
   const [isSampleData, setIsSampleData] = useState<boolean>(initialPnlMeta.isSample);
   const [fileName, setFileName] = useState<string | null>(initialPnlMeta.fileName);
   const [workbookRef, setWorkbookRef] = useState<XLSX.WorkBook | null>(null);
-  const [targetTabName, setTargetTabName] = useState<string>('Test Template');
+  const [targetTabName, setTargetTabName] = useState<string>('Consolidated');
   const [priceTabName, setPriceTabName] = useState<string>('Price Data');
   const [fxTabName, setFxTabName] = useState<string>('FX Data');
   const [availableSheets, setAvailableSheets] = useState<string[]>([]);
@@ -676,6 +677,10 @@ export default function App() {
       status?: PnlStatusType;
       unit?: CurrencyCode;
       entity: string;
+      company?: string;
+      desk?: string;
+      strategy?: string;
+      physicalPaper?: string;
       pnlToday: number;
       remarks: string;
     }>
@@ -696,6 +701,10 @@ export default function App() {
           dateLabel: parsed.dateLabel,
           status: rowStatus,
           entity: cleanEntity,
+          company: item.company?.trim(),
+          desk: item.desk?.trim(),
+          strategy: item.strategy?.trim(),
+          physicalPaper: item.physicalPaper?.trim(),
           pnlToday: item.pnlToday,
           unit: item.unit,
           remarks: item.remarks.trim(),
@@ -708,16 +717,35 @@ export default function App() {
     setRecords((prev) => {
       const next = [...prev];
       resolvedEntries.forEach((item, offset) => {
-        const idx = next.findIndex(
-          (r) =>
-            r.dateKey === item.dateKey &&
-            r.entity.trim().toLowerCase() === item.entity.toLowerCase() &&
-            r.status === item.status
+        const hasSubBook = Boolean(
+          item.company || item.desk || item.strategy || item.physicalPaper
         );
+        const idx = next.findIndex((r) => {
+          if (
+            r.dateKey !== item.dateKey ||
+            r.entity.trim().toLowerCase() !== item.entity.toLowerCase() ||
+            r.status !== item.status
+          ) {
+            return false;
+          }
+          if (!hasSubBook) {
+            return !r.company && !r.desk && !r.strategy && !r.physicalPaper;
+          }
+          return (
+            (r.company ?? '').toLowerCase() === (item.company ?? '').toLowerCase() &&
+            (r.desk ?? '').toLowerCase() === (item.desk ?? '').toLowerCase() &&
+            (r.strategy ?? '').toLowerCase() === (item.strategy ?? '').toLowerCase() &&
+            (r.physicalPaper ?? '').toLowerCase() === (item.physicalPaper ?? '').toLowerCase()
+          );
+        });
         if (idx !== -1) {
           next[idx] = {
             ...next[idx],
             entity: item.entity,
+            ...(item.company ? { company: item.company } : {}),
+            ...(item.desk ? { desk: item.desk } : {}),
+            ...(item.strategy ? { strategy: item.strategy } : {}),
+            ...(item.physicalPaper ? { physicalPaper: item.physicalPaper } : {}),
             pnlToday: item.pnlToday,
             unit: item.unit ?? next[idx].unit ?? 'USD',
             remarks: item.remarks || next[idx].remarks,
@@ -728,6 +756,10 @@ export default function App() {
             dateKey: item.dateKey,
             dateLabel: item.dateLabel,
             entity: item.entity,
+            ...(item.company ? { company: item.company } : {}),
+            ...(item.desk ? { desk: item.desk } : {}),
+            ...(item.strategy ? { strategy: item.strategy } : {}),
+            ...(item.physicalPaper ? { physicalPaper: item.physicalPaper } : {}),
             pnlToday: item.pnlToday,
             unit: item.unit ?? 'USD',
             status: item.status,
@@ -994,24 +1026,34 @@ export default function App() {
       }
 
       const priceResult = parsePriceDataTab(wb, priceTabName);
+      let fxFromPriceRows: HistoricalFxRow[] = [];
       if (!priceResult.error && priceResult.rows.length > 0) {
         setPriceColumns(priceResult.columns);
         setPriceRows(priceResult.rows);
         setPriceParseMessage(null);
+        fxFromPriceRows = extractFxRowsFromSpotPrices(
+          priceResult.rows,
+          priceResult.columns
+        );
       } else {
         setPriceParseMessage(
           priceResult.error ?? `Tab "${priceTabName}" not found.`
         );
       }
 
-      const fxResult = parseFxDataTab(wb, fxTabName);
-      if (!fxResult.error && fxResult.rows.length > 0) {
-        setHistoricalFxRows(fxResult.rows);
+      if (fxFromPriceRows.length > 0) {
+        setHistoricalFxRows(fxFromPriceRows);
         setFxParseMessage(null);
       } else {
-        setFxParseMessage(
-          fxResult.error ?? `Tab "${fxTabName}" not found. Using existing FX rates.`
-        );
+        const fxResult = parseFxDataTab(wb, fxTabName);
+        if (!fxResult.error && fxResult.rows.length > 0) {
+          setHistoricalFxRows(fxResult.rows);
+          setFxParseMessage(null);
+        } else {
+          setFxParseMessage(
+            fxResult.error ?? `Tab "${fxTabName}" not found. Using existing FX rates.`
+          );
+        }
       }
 
       const limitsResult = parseRiskLimitsTab(wb, 'Risk Limits');
@@ -1111,6 +1153,14 @@ export default function App() {
       setPriceColumns(priceResult.columns);
       setPriceRows(priceResult.rows);
       setPriceParseMessage(null);
+      const fxFromPrices = extractFxRowsFromSpotPrices(
+        priceResult.rows,
+        priceResult.columns
+      );
+      if (fxFromPrices.length > 0) {
+        setHistoricalFxRows(fxFromPrices);
+        setFxParseMessage(null);
+      }
     } else {
       setPriceParseMessage(priceResult.error);
     }
@@ -1134,6 +1184,7 @@ export default function App() {
     colKey: string,
     value: number | null
   ) => {
+    const targetRow = priceRows.find((r) => r.id === rowId);
     setPriceRows((prev) =>
       prev.map((row) =>
         row.id === rowId
@@ -1141,6 +1192,23 @@ export default function App() {
           : row
       )
     );
+    const normCol = colKey.toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (
+      targetRow &&
+      value !== null &&
+      Number.isFinite(value) &&
+      value > 0 &&
+      (normCol.includes('myr') || normCol.includes('cad'))
+    ) {
+      const fxField: 'MYR' | 'CAD' = normCol.includes('myr') ? 'MYR' : 'CAD';
+      const existingFx = historicalFxRows.find((r) => r.dateKey === targetRow.dateKey);
+      const fallback = getLatestFxRates(historicalFxRows, fxRates);
+      handleAddFxRow(
+        targetRow.dateKey,
+        fxField === 'MYR' ? value : existingFx?.MYR ?? fallback.MYR,
+        fxField === 'CAD' ? value : existingFx?.CAD ?? fallback.CAD
+      );
+    }
   };
 
   const handleAddPriceRow = (
@@ -1170,6 +1238,24 @@ export default function App() {
         },
       ].sort((a, b) => a.dateKey.localeCompare(b.dateKey));
     });
+
+    let syncedMyr: number | null = null;
+    let syncedCad: number | null = null;
+    for (const [k, v] of Object.entries(values)) {
+      if (v === null || !Number.isFinite(v) || v <= 0) continue;
+      const nk = k.toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (nk.includes('myr')) syncedMyr = v;
+      else if (nk.includes('cad')) syncedCad = v;
+    }
+    if (syncedMyr !== null || syncedCad !== null) {
+      const existingFx = historicalFxRows.find((r) => r.dateKey === parsed.dateKey);
+      const fallback = getLatestFxRates(historicalFxRows, fxRates);
+      handleAddFxRow(
+        parsed.dateKey,
+        syncedMyr ?? existingFx?.MYR ?? fallback.MYR,
+        syncedCad ?? existingFx?.CAD ?? fallback.CAD
+      );
+    }
   };
 
   const handleDeletePriceRow = (rowId: string) => {
@@ -1196,7 +1282,7 @@ export default function App() {
     setIsSampleData(true);
     setFileName(null);
     setWorkbookRef(null);
-    setTargetTabName('Test Template');
+    setTargetTabName('Consolidated');
     setPriceTabName('Price Data');
     setFxTabName('FX Data');
     setAvailableSheets([]);
