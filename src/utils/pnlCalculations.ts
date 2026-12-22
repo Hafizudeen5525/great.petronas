@@ -309,6 +309,68 @@ export function computeSpotPriceSummaries(
     .filter((item): item is SpotPriceSummary => item !== null);
 }
 
+export function isFxRateColumn(col: {
+  key: string;
+  label?: string;
+  unit?: string;
+}): boolean {
+  const unitLower = (col.unit ?? '').trim().toLowerCase();
+  if (unitLower === 'fx rate' || unitLower === 'fx') return true;
+
+  const keyTrim = col.key.trim();
+  const labelTrim = (col.label ?? '').trim();
+  if (/^[A-Z]{3}\s*\/\s*[A-Z]{3}$/i.test(keyTrim)) return true;
+  if (/^[A-Z]{3}\s*\/\s*[A-Z]{3}$/i.test(labelTrim)) return true;
+
+  const normKey = keyTrim.toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (
+    normKey === 'usdmyr' ||
+    normKey === 'usdcad' ||
+    normKey === 'myrusd' ||
+    normKey === 'cadusd'
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+export function buildFallbackFxSummaries(
+  historicalFxRows: HistoricalFxRow[],
+  fallbackFxRates: FxRates = DEFAULT_FX_RATES
+): SpotPriceSummary[] {
+  const fxCols: SpotPriceColumn[] = [
+    { key: 'USD/CAD', label: 'USD/CAD', unit: 'FX Rate' },
+    { key: 'USD/MYR', label: 'USD/MYR', unit: 'FX Rate' },
+  ];
+
+  if (historicalFxRows.length > 0) {
+    const rows: SpotPriceRow[] = historicalFxRows.map((r) => ({
+      id: r.id,
+      dateKey: r.dateKey,
+      dateLabel: r.dateLabel,
+      prices: {
+        'USD/CAD': r.CAD,
+        'USD/MYR': r.MYR,
+      },
+    }));
+    return computeSpotPriceSummaries(rows, fxCols);
+  }
+
+  const singleRow: SpotPriceRow[] = [
+    {
+      id: 'fx-fallback-single',
+      dateKey: 'latest',
+      dateLabel: 'Latest',
+      prices: {
+        'USD/CAD': fallbackFxRates.CAD,
+        'USD/MYR': fallbackFxRates.MYR,
+      },
+    },
+  ];
+  return computeSpotPriceSummaries(singleRow, fxCols);
+}
+
 export function computeDailySeries(
   records: PnlRecord[],
   selectedEntity: string | null,

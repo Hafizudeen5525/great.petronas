@@ -15,7 +15,13 @@ import {
   formatSignedPercent,
   formatSignedSpotPrice,
   formatSpotPrice,
+  isFxRateColumn,
 } from './pnlCalculations';
+import {
+  RemarkLine,
+  RemarkSpan,
+  parseRemarkLines,
+} from './remarkFormatting';
 
 export interface DashboardReportInput {
   scopeLabel: string;
@@ -45,6 +51,7 @@ export interface DashboardReportInput {
   entitySummaries: EntitySummary[];
   series: DailySeriesPoint[];
   spotPriceSummaries: SpotPriceSummary[];
+  fxRateSummaries?: SpotPriceSummary[];
   chartView?: 'preservation' | 'drawdown';
 }
 
@@ -81,6 +88,84 @@ function arcPath(cx: number, cy: number, r: number, startPct: number, endPct: nu
   return `M ${p1.x.toFixed(2)} ${p1.y.toFixed(2)} A ${r} ${r} 0 0 1 ${p2.x.toFixed(2)} ${p2.y.toFixed(2)}`;
 }
 
+function wrapRemarkLinesForSvg(
+  lines: RemarkLine[],
+  maxChars = 142,
+  maxLines = 2
+): Array<{ bullet: boolean; spans: RemarkSpan[] }> {
+  const wrapped: Array<{ bullet: boolean; spans: RemarkSpan[] }> = [];
+
+  for (const line of lines) {
+    let curSpans: RemarkSpan[] = [];
+    let curLen = line.bullet ? 2 : 0;
+    let isFirst = true;
+
+    const flush = () => {
+      if (curSpans.length > 0 || (isFirst && line.bullet)) {
+        wrapped.push({ bullet: isFirst && Boolean(line.bullet), spans: curSpans });
+        isFirst = false;
+      }
+      curSpans = [];
+      curLen = 0;
+    };
+
+    for (const span of line.spans) {
+      const tokens = span.text.split(/(\s+)/);
+      for (const tok of tokens) {
+        if (!tok) continue;
+        if (curLen > 0 && curLen + tok.length > maxChars && !/^\s+$/.test(tok)) {
+          flush();
+          if (wrapped.length >= maxLines) break;
+        }
+        if (/^\s+$/.test(tok) && curLen === 0) continue;
+        const last = curSpans[curSpans.length - 1];
+        if (
+          last &&
+          Boolean(last.bold) === Boolean(span.bold) &&
+          Boolean(last.italic) === Boolean(span.italic) &&
+          Boolean(last.underline) === Boolean(span.underline) &&
+          last.tone === span.tone
+        ) {
+          last.text += tok;
+        } else {
+          curSpans.push({ ...span, text: tok });
+        }
+        curLen += tok.length;
+      }
+      if (wrapped.length >= maxLines) break;
+    }
+
+    if (wrapped.length < maxLines) flush();
+    if (wrapped.length >= maxLines) break;
+  }
+
+  return wrapped.slice(0, maxLines);
+}
+
+function renderSvgRemarkLine(
+  line: { bullet: boolean; spans: RemarkSpan[] },
+  x: number,
+  y: number
+): string {
+  const prefix = line.bullet ? '• ' : '';
+  const tspans = line.spans
+    .map((sp) => {
+      const fw = sp.bold ? ' font-weight="700"' : '';
+      const fs = sp.italic ? ' font-style="italic"' : '';
+      const td = sp.underline ? ' text-decoration="underline"' : '';
+      const fill =
+        sp.tone === 'pos'
+          ? ' fill="#007A76"'
+          : sp.tone === 'neg'
+            ? ' fill="#DC2626"'
+            : '';
+      return `<tspan${fw}${fs}${td}${fill}>${esc(sp.text)}</tspan>`;
+    })
+    .join('');
+
+  return `<text x="${x}" y="${y}" font-size="11.5" font-weight="500" fill="#1E293B">${esc(prefix)}${tspans}</text>`;
+}
+
 function buildReportSvg(input: DashboardReportInput): string {
   const {
     scopeLabel,
@@ -109,6 +194,7 @@ function buildReportSvg(input: DashboardReportInput): string {
     entitySummaries,
     series,
     spotPriceSummaries,
+    fxRateSummaries,
     chartView = 'preservation',
   } = input;
 
@@ -237,10 +323,10 @@ function buildReportSvg(input: DashboardReportInput): string {
     })
     .join('');
 
-  // --- Charts Section (y = 410..700) ---
+  // --- Charts Section (y = 408..698) ---
   let chartsSvg = '';
   const chartBoxX = 24;
-  const chartBoxY = 410;
+  const chartBoxY = 408;
   const chartBoxW = W - 48;
   const chartBoxH = 290;
 
@@ -547,64 +633,152 @@ function buildReportSvg(input: DashboardReportInput): string {
     `;
   }
 
-  // --- Spot Prices Row (y = 716..840) ---
-  const visibleSpots = spotPriceSummaries.slice(0, 6);
-  const spotCount = Math.max(1, visibleSpots.length);
-  const spotGap = 14;
-  const spotTotalW = W - 48;
-  const spotCardW = (spotTotalW - spotGap * (spotCount - 1)) / spotCount;
+  // --- Spot Prices & Exchange Rates Row (y = 716..840) ---
+  const commoditySpots = (
+    fxRateSummaries
+      ? spotPriceSummaries.filter((s) => !isFxRateColumn(s))
+      : spotPriceSummaries.filter((s) => !isFxRateColumn(s))
+  ).slice(0, 5);
+  const fxSpots = (
+    fxRateSummaries ?? spotPriceSummaries.filter((s) => isFxRateColumn(s))
+  ).slice(0, 4);
 
-  const spotsSvg = visibleSpots
-    .map((sp, i) => {
-      const x = 24 + i * (spotCardW + spotGap);
-      const y = 738;
-      const isUp = sp.change >= 0;
-      const strokeHex = isUp ? '#00A19C' : '#DC2626';
+  const renderMarketCard = (
+    sp: SpotPriceSummary,
+    x: number,
+    y: number,
+    cardW: number,
+    isFx: boolean
+  ) => {
+    const isUp = sp.change >= 0;
+    const strokeHex = isUp ? '#00A19C' : '#DC2626';
+    const prices = sp.history.map((h) => h.price);
+    const minP = Math.min(...prices);
+    const maxP = Math.max(...prices);
+    const span = maxP - minP || 1;
+    const sparkW = cardW - 24;
+    const sparkH = 26;
+    const sparkBaseX = x + 12;
+    const sparkBaseY = y + 66;
+    const sparkPath = sp.history
+      .map((h, idx) => {
+        const sx =
+          sp.history.length === 1
+            ? sparkBaseX + sparkW / 2
+            : sparkBaseX + (idx / (sp.history.length - 1)) * sparkW;
+        const sy = sparkBaseY + (1 - (h.price - minP) / span) * sparkH;
+        return `${idx === 0 ? 'M' : 'L'} ${sx.toFixed(1)} ${sy.toFixed(1)}`;
+      })
+      .join(' ');
 
-      const prices = sp.history.map((h) => h.price);
-      const minP = Math.min(...prices);
-      const maxP = Math.max(...prices);
-      const span = maxP - minP || 1;
-      const sparkW = spotCardW - 28;
-      const sparkH = 26;
-      const sparkBaseX = x + 14;
-      const sparkBaseY = y + 66;
-      const sparkPath = sp.history
-        .map((h, idx) => {
-          const sx =
-            sp.history.length === 1
-              ? sparkBaseX + sparkW / 2
-              : sparkBaseX + (idx / (sp.history.length - 1)) * sparkW;
-          const sy = sparkBaseY + (1 - (h.price - minP) / span) * sparkH;
-          return `${idx === 0 ? 'M' : 'L'} ${sx.toFixed(1)} ${sy.toFixed(1)}`;
-        })
-        .join(' ');
+    const maxTitleLen = cardW < 200 ? 18 : 24;
+    const borderStroke = isFx ? '#99D5D2' : '#E2E8F0';
+    const cardFill = isFx ? '#FAFEFE' : '#FFFFFF';
 
-      return `
-        <g>
-          <rect x="${x}" y="${y}" width="${spotCardW}" height="102" rx="12" fill="#FFFFFF" stroke="#E2E8F0" />
-          <text x="${x + 14}" y="${y + 20}" font-size="11" font-weight="700" fill="#0F172A">${esc(truncateText(sp.label, 24))}</text>
-          <text x="${x + spotCardW - 14}" y="${y + 20}" text-anchor="end" font-size="10" fill="#94A3B8">${esc(sp.latestDateLabel)}</text>
-          <text x="${x + 14}" y="${y + 33}" font-size="9.5" fill="#94A3B8">${esc(sp.unit)}</text>
-          <text x="${x + 14}" y="${y + 53}" font-size="17" font-weight="700" fill="#0F172A">${esc(formatSpotPrice(sp.latestPrice, sp.decimals))}</text>
-          <text x="${x + spotCardW - 14}" y="${y + 53}" text-anchor="end" font-size="10.5" font-weight="600" fill="${strokeHex}">${
-            sp.previousPrice !== null
-              ? `${esc(formatSignedSpotPrice(sp.change, sp.decimals))} (${esc(formatSignedPercent(sp.changePct))})`
-              : '—'
-          }</text>
-          <path d="${sparkPath}" fill="none" stroke="${strokeHex}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
-        </g>
-      `;
-    })
-    .join('');
+    return `
+      <g>
+        <rect x="${x.toFixed(1)}" y="${y}" width="${cardW.toFixed(1)}" height="102" rx="12" fill="${cardFill}" stroke="${borderStroke}" />
+        <text x="${(x + 12).toFixed(1)}" y="${y + 20}" font-size="11" font-weight="700" fill="#0F172A">${esc(truncateText(sp.label, maxTitleLen))}</text>
+        <text x="${(x + cardW - 12).toFixed(1)}" y="${y + 20}" text-anchor="end" font-size="9.5" fill="#94A3B8">${esc(sp.latestDateLabel)}</text>
+        <text x="${(x + 12).toFixed(1)}" y="${y + 33}" font-size="9.5" fill="${isFx ? '#007A76' : '#94A3B8'}" font-weight="${isFx ? '600' : '400'}">${esc(sp.unit)}</text>
+        <text x="${(x + 12).toFixed(1)}" y="${y + 53}" font-size="16" font-weight="700" fill="#0F172A">${esc(formatSpotPrice(sp.latestPrice, sp.decimals))}</text>
+        <text x="${(x + cardW - 12).toFixed(1)}" y="${y + 53}" text-anchor="end" font-size="10" font-weight="600" fill="${strokeHex}">${
+          sp.previousPrice !== null
+            ? `${esc(formatSignedSpotPrice(sp.change, sp.decimals))} (${esc(formatSignedPercent(sp.changePct))})`
+            : '—'
+        }</text>
+        <path d="${sparkPath}" fill="none" stroke="${strokeHex}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+      </g>
+    `;
+  };
 
-  // Narrative remark line
-  const autoRemark = selectedEntity
-    ? `The main driver for ${movementRemarkEntity} is caused by ${movementRemarkCause}, moving the portfolio by ${movementRemarkDeltaText} (${movementRemarkPctText}).`
-    : `The main driver is caused by ${movementRemarkCause}, mainly affecting ${movementRemarkEntity} portfolio by ${movementRemarkDeltaText} (${movementRemarkPctText}).`;
-  const remarkFull = customMovementRemark && customMovementRemark.trim().length > 0
-    ? customMovementRemark.trim()
-    : autoRemark;
+  let marketRowSvg = '';
+  const totalCards = commoditySpots.length + fxSpots.length;
+  const hasBothMarketGroups = commoditySpots.length > 0 && fxSpots.length > 0;
+  const cardGap = 12;
+  const groupSplitGap = hasBothMarketGroups ? 26 : 0;
+  const usableW = W - 48 - groupSplitGap - Math.max(0, totalCards - (hasBothMarketGroups ? 2 : 1)) * cardGap;
+  const unitCardW = totalCards > 0 ? usableW / totalCards : W - 48;
+
+  if (commoditySpots.length > 0) {
+    marketRowSvg += `<text x="24" y="727" font-size="11" font-weight="700" fill="#334155">MARKET SPOT PRICES</text>`;
+    commoditySpots.forEach((sp, i) => {
+      const cx = 24 + i * (unitCardW + cardGap);
+      marketRowSvg += renderMarketCard(sp, cx, 738, unitCardW, false);
+    });
+  }
+
+  if (fxSpots.length > 0) {
+    const fxStartX =
+      commoditySpots.length > 0
+        ? 24 + commoditySpots.length * unitCardW + Math.max(0, commoditySpots.length - 1) * cardGap + groupSplitGap
+        : 24;
+
+    if (hasBothMarketGroups) {
+      const divX = fxStartX - groupSplitGap / 2;
+      marketRowSvg += `<line x1="${divX.toFixed(1)}" y1="718" x2="${divX.toFixed(1)}" y2="840" stroke="#CBD5E1" stroke-width="1.2" stroke-dasharray="3 3" />`;
+    }
+
+    marketRowSvg += `<rect x="${fxStartX.toFixed(1)}" y="716" width="22" height="14" rx="4" fill="#0F172A" />`;
+    marketRowSvg += `<text x="${(fxStartX + 11).toFixed(1)}" y="726" text-anchor="middle" font-size="8.5" font-weight="700" fill="#2EC4B6">FX</text>`;
+    marketRowSvg += `<text x="${(fxStartX + 28).toFixed(1)}" y="727" font-size="11" font-weight="700" fill="#007A76">EXCHANGE RATES</text>`;
+
+    fxSpots.forEach((sp, i) => {
+      const fx = fxStartX + i * (unitCardW + cardGap);
+      marketRowSvg += renderMarketCard(sp, fx, 738, unitCardW, true);
+    });
+  }
+
+  // Narrative remark lines (supports formatted rich text)
+  const toneVal = movementRemarkIsPositive ? 'pos' : 'neg';
+  const defaultRemarkLines: RemarkLine[] = selectedEntity
+    ? [
+        {
+          spans: [
+            { text: 'The main driver for ' },
+            { text: movementRemarkEntity, bold: true },
+            { text: ' is caused by ' },
+            { text: movementRemarkCause, bold: true },
+            { text: ', moving the portfolio by ' },
+            { text: movementRemarkDeltaText, bold: true, tone: toneVal },
+            { text: ` (${movementRemarkPctText}).` },
+          ],
+        },
+      ]
+    : [
+        {
+          spans: [
+            { text: 'The main driver is caused by ' },
+            { text: movementRemarkCause, bold: true },
+            { text: ', mainly affecting ' },
+            { text: movementRemarkEntity, bold: true },
+            { text: ' portfolio by ' },
+            { text: movementRemarkDeltaText, bold: true, tone: toneVal },
+            { text: ` (${movementRemarkPctText}).` },
+          ],
+        },
+      ];
+
+  const parsedCustomLines =
+    customMovementRemark && customMovementRemark.trim().length > 0
+      ? parseRemarkLines(customMovementRemark)
+      : [];
+  const remarkLinesToRender = wrapRemarkLinesForSvg(
+    parsedCustomLines.length > 0 ? parsedCustomLines : defaultRemarkLines,
+    148,
+    2
+  );
+  const remarkSvgText =
+    remarkLinesToRender.length <= 1
+      ? renderSvgRemarkLine(
+          remarkLinesToRender[0] ?? { bullet: false, spans: [{ text: '—' }] },
+          44,
+          260
+        )
+      : [
+          renderSvgRemarkLine(remarkLinesToRender[0], 44, 253),
+          renderSvgRemarkLine(remarkLinesToRender[1], 44, 269),
+        ].join('');
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" style="font-family: ${FONT_STACK};">
@@ -726,19 +900,19 @@ function buildReportSvg(input: DashboardReportInput): string {
     <text x="${g2Cx}" y="195" text-anchor="middle" font-size="9" fill="#64748B">${esc(selectedEntity ? 'Limit' : 'EMR')} ${esc(fmt(activeScopeMddLimit, true))} · Headroom <tspan font-weight="700" fill="${gerlHeadroom < 0 ? '#DC2626' : '#334155'}">${esc(fmt(gerlHeadroom, true))}</tspan></text>
   </g>
 
-  <!-- Row 2: Movement Remarks Banner (y = 222..270) -->
+  <!-- Row 2: Movement Remarks Banner (y = 222..276) -->
   <g>
-    <rect x="24" y="222" width="${W - 48}" height="48" rx="12" fill="#FFFFFF" stroke="#E2E8F0" />
-    <rect x="24" y="222" width="5" height="48" rx="2" fill="#00A19C" />
-    <text x="44" y="241" font-size="10" font-weight="700" fill="#64748B">MOVEMENT REMARKS</text>
-    <text x="44" y="259" font-size="12.5" font-weight="600" fill="${customMovementRemark ? '#0F172A' : movementRemarkIsPositive ? '#0F172A' : '#991B1B'}">${esc(truncateText(remarkFull, 155))}</text>
+    <rect x="24" y="222" width="${W - 48}" height="54" rx="12" fill="#FFFFFF" stroke="#E2E8F0" />
+    <rect x="24" y="222" width="5" height="54" rx="2" fill="#00A19C" />
+    <text x="44" y="239" font-size="10" font-weight="700" fill="#64748B">MOVEMENT REMARKS</text>
+    ${remarkSvgText}
   </g>
 
   <!-- Row 3: Entities Header & Strip -->
-  <text x="24" y="292" font-size="11.5" font-weight="700" fill="#334155">ENTITIES</text>
+  <text x="24" y="293" font-size="11.5" font-weight="700" fill="#334155">ENTITIES</text>
   ${
     entityLimitsVsGerlLabel
-      ? `<text x="${W - 24}" y="292" text-anchor="end" font-size="10.5" font-weight="600" fill="#475569">${esc(entityLimitsVsGerlLabel)}</text>`
+      ? `<text x="${W - 24}" y="293" text-anchor="end" font-size="10.5" font-weight="600" fill="#475569">${esc(entityLimitsVsGerlLabel)}</text>`
       : ''
   }
   ${entitiesSvg}
@@ -746,9 +920,8 @@ function buildReportSvg(input: DashboardReportInput): string {
   <!-- Row 4: Historical P&L & Drawdown -->
   ${chartsSvg}
 
-  <!-- Row 5: Spot Prices -->
-  <text x="24" y="728" font-size="11.5" font-weight="700" fill="#334155">MARKET SPOT PRICES</text>
-  ${spotsSvg}
+  <!-- Row 5: Spot Prices & Exchange Rates (FX) -->
+  ${marketRowSvg}
 </svg>`;
 }
 

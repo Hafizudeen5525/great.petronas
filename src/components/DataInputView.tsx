@@ -1239,7 +1239,7 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
             <input
               ref={fileInputRef}
               type="file"
-              accept=".xlsx,.xls,.xlsm,.csv"
+              accept=".xlsx,.xlsm,.csv"
               onChange={handleBrowseChange}
               className="hidden"
             />
@@ -1250,7 +1250,7 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
               Drop Excel file here, or click to browse
             </p>
             <p className="text-xs text-slate-500 mt-1">
-              Supports .xlsx, .xls, .xlsm, and .csv · Download the template above if starting fresh
+              Supports .xlsx, .xlsm, and .csv · Download the template above if starting fresh
             </p>
           </div>
 

@@ -457,7 +457,7 @@ export const PllDeepDiveView: React.FC<PllDeepDiveViewProps> = ({
             <input
               ref={fileInputRef}
               type="file"
-              accept=".xlsx,.xls,.xlsm,.csv"
+              accept=".xlsx,.xlsm,.csv"
               className="hidden"
               onChange={(e) => {
                 const file = e.target.files?.[0];

@@ -20,9 +20,8 @@ import {
   FileText,
   Globe,
   Pencil,
-  Check,
 } from 'lucide-react';
-import * as XLSX from 'xlsx';
+import { WorkbookData } from './utils/xlsxLite';
 import {
   DEFAULT_SAMPLE_FX_ROWS,
   DEFAULT_SAMPLE_PRICE_COLUMNS,
@@ -47,6 +46,7 @@ import {
   DEFAULT_FX_RATES,
   DEFAULT_GERL_MYR,
   UNIT_FX_RATES,
+  buildFallbackFxSummaries,
   computeDailySeries,
   computeEntitySummaries,
   computeMddUtilization,
@@ -61,6 +61,7 @@ import {
   getEntityLimitName,
   getLatestFxRates,
   getLimitHealthStatus,
+  isFxRateColumn,
 } from './utils/pnlCalculations';
 import {
   extractFxRowsFromSpotPrices,
@@ -83,6 +84,11 @@ import { EntityLedgerTable } from './components/EntityLedgerTable';
 import { DataInputView } from './components/DataInputView';
 import { PllDeepDiveView } from './components/PllDeepDiveView';
 import { MddSpeedometer } from './components/MddSpeedometer';
+import {
+  FormattedRemarkContent,
+  FormattedRemarkEditor,
+} from './components/FormattedRemarkEditor';
+import { sanitizeRemarkHtml } from './utils/remarkFormatting';
 
 type ActiveTab = 'dashboard' | 'pll-deep-dive' | 'data-input';
 
@@ -159,7 +165,7 @@ export default function App() {
 
   const [isSampleData, setIsSampleData] = useState<boolean>(initialPnlMeta.isSample);
   const [fileName, setFileName] = useState<string | null>(initialPnlMeta.fileName);
-  const [workbookRef, setWorkbookRef] = useState<XLSX.WorkBook | null>(null);
+  const [workbookRef, setWorkbookRef] = useState<WorkbookData | null>(null);
   const [targetTabName, setTargetTabName] = useState<string>('Consolidated');
   const [priceTabName, setPriceTabName] = useState<string>('Price Data');
   const [fxTabName, setFxTabName] = useState<string>('FX Data');
@@ -174,7 +180,7 @@ export default function App() {
   );
   const [isSamplePll, setIsSamplePll] = useState<boolean>(true);
   const [pllFileName, setPllFileName] = useState<string | null>(null);
-  const [pllWorkbookRef, setPllWorkbookRef] = useState<XLSX.WorkBook | null>(null);
+  const [pllWorkbookRef, setPllWorkbookRef] = useState<WorkbookData | null>(null);
   const [pllSheetName, setPllSheetName] = useState<string>('Combined Master Sheet');
   const [pllParseError, setPllParseError] = useState<string | null>(null);
 
@@ -400,10 +406,26 @@ export default function App() {
     [records, statusFilter, entityLimits, currency, fxRates, historicalFxRows, entityLimitUnits]
   );
 
-  const spotPriceSummaries = useMemo(
-    () => computeSpotPriceSummaries(priceRows, priceColumns),
-    [priceRows, priceColumns]
+  const commoditySpotColumns = useMemo(
+    () => priceColumns.filter((col) => !isFxRateColumn(col)),
+    [priceColumns]
   );
+
+  const fxPriceColumns = useMemo(
+    () => priceColumns.filter((col) => isFxRateColumn(col)),
+    [priceColumns]
+  );
+
+  const commoditySpotSummaries = useMemo(
+    () => computeSpotPriceSummaries(priceRows, commoditySpotColumns),
+    [priceRows, commoditySpotColumns]
+  );
+
+  const exchangeRateSummaries = useMemo(() => {
+    const fromPriceData = computeSpotPriceSummaries(priceRows, fxPriceColumns);
+    if (fromPriceData.length > 0) return fromPriceData;
+    return buildFallbackFxSummaries(historicalFxRows, fxRates);
+  }, [priceRows, fxPriceColumns, historicalFxRows, fxRates]);
 
   const sumOfEntityLimitsDisplay = useMemo(() => {
     return entitySummaries.reduce((acc, item) => acc + item.mddLimit, 0);
@@ -564,10 +586,36 @@ export default function App() {
     setFxRates((prev) => ({ ...prev, [code]: rate }));
   };
 
+  const syncFxValuesToPriceRows = (
+    dateKey: string,
+    patch: Partial<{ MYR: number; CAD: number }>
+  ) => {
+    if (fxPriceColumns.length === 0) return;
+    setPriceRows((prev) =>
+      prev.map((row) => {
+        if (row.dateKey !== dateKey) return row;
+        const nextPrices = { ...row.prices };
+        fxPriceColumns.forEach((col) => {
+          const nk = col.key.toLowerCase().replace(/[^a-z0-9]/g, '');
+          if (nk.includes('myr') && patch.MYR !== undefined) {
+            nextPrices[col.key] = patch.MYR;
+          } else if (nk.includes('cad') && patch.CAD !== undefined) {
+            nextPrices[col.key] = patch.CAD;
+          }
+        });
+        return { ...row, prices: nextPrices };
+      })
+    );
+  };
+
   const handleUpdateFxRow = (rowId: string, field: 'MYR' | 'CAD', value: number) => {
+    const targetRow = historicalFxRows.find((r) => r.id === rowId);
     setHistoricalFxRows((prev) =>
       prev.map((row) => (row.id === rowId ? { ...row, [field]: value } : row))
     );
+    if (targetRow && Number.isFinite(value) && value > 0) {
+      syncFxValuesToPriceRows(targetRow.dateKey, { [field]: value });
+    }
   };
 
   const handleAddFxRow = (dateRaw: string, myr: number, cad: number) => {
@@ -591,6 +639,7 @@ export default function App() {
         },
       ].sort((a, b) => a.dateKey.localeCompare(b.dateKey));
     });
+    syncFxValuesToPriceRows(parsed.dateKey, { MYR: myr, CAD: cad });
   };
 
   const handleDeleteFxRow = (rowId: string) => {
@@ -906,22 +955,32 @@ export default function App() {
   const remarkScopeKey = selectedEntity ?? 'GROUP';
   const activeCustomRemark = customRemarks[remarkScopeKey] ?? null;
 
-  const autoRemarkPlainText = displayMover
-    ? selectedEntity
-      ? `The main driver for ${displayMover.entity} is caused by ${formatRemarkCause(displayMover.latestRemarks)}, moving the portfolio by ${formatSignedMil(displayMover.dailyChange)} (${formatSignedPercent(displayMover.dailyChangePct)}).`
-      : `The main driver is caused by ${formatRemarkCause(displayMover.latestRemarks)}, mainly affecting ${displayMover.entity} portfolio by ${formatSignedMil(displayMover.dailyChange)} (${formatSignedPercent(displayMover.dailyChangePct)}).`
+  const escapeRemarkText = (text: string) =>
+    text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+  const autoRemarkInitialHtml = displayMover
+    ? (() => {
+        const entity = escapeRemarkText(displayMover.entity);
+        const cause = escapeRemarkText(formatRemarkCause(displayMover.latestRemarks));
+        const delta = escapeRemarkText(formatSignedMil(displayMover.dailyChange));
+        const pct = escapeRemarkText(formatSignedPercent(displayMover.dailyChangePct));
+        const tone = displayMover.dailyChange >= 0 ? 'pos' : 'neg';
+        return selectedEntity
+          ? `The main driver for <strong>${entity}</strong> is caused by <strong>${cause}</strong>, moving the portfolio by <span data-tone="${tone}"><strong>${delta}</strong></span> (${pct}).`
+          : `The main driver is caused by <strong>${cause}</strong>, mainly affecting <strong>${entity}</strong> portfolio by <span data-tone="${tone}"><strong>${delta}</strong></span> (${pct}).`;
+      })()
     : '';
 
   const handleStartEditRemark = () => {
-    setRemarkDraft(activeCustomRemark ?? autoRemarkPlainText);
+    setRemarkDraft(activeCustomRemark ?? autoRemarkInitialHtml);
     setIsEditingRemark(true);
   };
 
-  const handleSaveRemark = (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleaned = remarkDraft.trim();
+  const handleSaveRemark = (sanitizedHtml: string) => {
+    const cleaned = sanitizedHtml.trim();
+    const defaultSanitized = sanitizeRemarkHtml(autoRemarkInitialHtml);
     setCustomRemarks((prev) => {
-      if (!cleaned || cleaned === autoRemarkPlainText) {
+      if (!cleaned || cleaned === defaultSanitized) {
         const next = { ...prev };
         delete next[remarkScopeKey];
         return next;
@@ -976,7 +1035,8 @@ export default function App() {
         entityLimitsVsGerlLabel: `Aggregated EMR: ${formatCurrency(sumOfEntityLimitsDisplay, true, currency, UNIT_FX_RATES)} / GERL ${formatCurrency(gerlDisplayLimit, true, currency, UNIT_FX_RATES)} (${entityLimitsVsGerlPct.toFixed(1)}%)`,
         entitySummaries,
         series: activeSeries,
-        spotPriceSummaries,
+        spotPriceSummaries: commoditySpotSummaries,
+        fxRateSummaries: exchangeRateSummaries,
         chartView,
       });
     } finally {
@@ -1299,6 +1359,11 @@ export default function App() {
 
   const handleQuickAddSpotPrice = () => {
     setDataInputTarget({ tab: 'market', subTab: 'prices', ts: Date.now() });
+    setActiveTab('data-input');
+  };
+
+  const handleQuickAddFxRate = () => {
+    setDataInputTarget({ tab: 'market', subTab: 'fx', ts: Date.now() });
     setActiveTab('data-input');
   };
 
@@ -2525,44 +2590,15 @@ export default function App() {
                             </div>
 
                             {isEditingRemark ? (
-                              <form onSubmit={handleSaveRemark} className="mt-2 space-y-2">
-                                <textarea
-                                  rows={2}
-                                  value={remarkDraft}
-                                  onChange={(e) => setRemarkDraft(e.target.value)}
-                                  placeholder="Enter movement remarks..."
-                                  className="w-full px-3 py-2 text-sm text-slate-800 bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:bg-white focus:border-[#00A19C] focus:ring-2 focus:ring-[#00A19C]/20"
-                                />
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <button
-                                    type="submit"
-                                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-[#00A19C] hover:bg-[#007A76] rounded-lg transition-colors cursor-pointer"
-                                  >
-                                    <Check className="w-3.5 h-3.5" />
-                                    Save
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setIsEditingRemark(false)}
-                                    className="px-3 py-1.5 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"
-                                  >
-                                    Cancel
-                                  </button>
-                                  {activeCustomRemark && (
-                                    <button
-                                      type="button"
-                                      onClick={handleResetRemarkToAuto}
-                                      className="px-3 py-1.5 text-xs font-semibold text-red-600 bg-red-50 hover:bg-red-100 rounded-lg transition-colors cursor-pointer"
-                                    >
-                                      Reset Auto
-                                    </button>
-                                  )}
-                                </div>
-                              </form>
+                              <FormattedRemarkEditor
+                                initialHtml={remarkDraft}
+                                onSave={handleSaveRemark}
+                                onCancel={() => setIsEditingRemark(false)}
+                                onResetAuto={handleResetRemarkToAuto}
+                                hasCustom={Boolean(activeCustomRemark)}
+                              />
                             ) : activeCustomRemark ? (
-                              <p className="mt-1 text-sm text-slate-700 leading-relaxed">
-                                {activeCustomRemark}
-                              </p>
+                              <FormattedRemarkContent value={activeCustomRemark} />
                             ) : (
                               <p className="mt-1 text-sm text-slate-700 leading-relaxed">
                                 {selectedEntity ? (
@@ -2829,10 +2865,26 @@ export default function App() {
                     onChartViewChange={setChartView}
                   />
 
-                  {/* 4. Market Spot Price Ticker & Dynamic Price Cards under Historical P&L */}
+                  {/* 4a. Commodity Spot Prices Ticker & Dynamic Price Cards */}
                   <SpotPriceCards
-                    summaries={spotPriceSummaries}
+                    summaries={commoditySpotSummaries}
                     onQuickAddSpotPrice={handleQuickAddSpotPrice}
+                    title="Spot Prices"
+                    badgeText="SPOT"
+                    actionLabel="Edit Prices"
+                    tooltipText="Commodity market prices (crude, gas, LNG, products) read dynamically from the Price Data tab. Hover any sparkline to inspect prior dates."
+                    emptyText="No commodity spot price data loaded."
+                  />
+
+                  {/* 4b. Dedicated Exchange Rates Section */}
+                  <SpotPriceCards
+                    summaries={exchangeRateSummaries}
+                    onQuickAddSpotPrice={handleQuickAddFxRate}
+                    title="Exchange Rates"
+                    badgeText="FX"
+                    actionLabel="Edit FX Rates"
+                    tooltipText="Foreign exchange benchmark rates (USD/CAD, USD/MYR) separated from commodity spot prices. Hover any sparkline to inspect prior dates."
+                    emptyText="No exchange rate data loaded."
                   />
 
                   {/* 5. Filtered EOD P&L & Remarks Ledger */}

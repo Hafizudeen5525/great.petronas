@@ -1,4 +1,12 @@
-import * as XLSX from 'xlsx';
+import {
+  ExportSheetSpec,
+  WorkbookData,
+  WorksheetData,
+  downloadXlsxWorkbook,
+  parseExcelDateSerial,
+  readWorkbook,
+  sheetToMatrix,
+} from './xlsxLite';
 import {
   CurrencyCode,
   FxParseResult,
@@ -82,7 +90,7 @@ export function parseEodDate(raw: unknown, fallbackYear = 2026): {
   }
 
   if (typeof raw === 'number' && Number.isFinite(raw)) {
-    const parsed = XLSX.SSF.parse_date_code(raw);
+    const parsed = parseExcelDateSerial(raw);
     if (parsed && parsed.y && parsed.m && parsed.d) {
       return formatDateOutput(parsed.y, parsed.m - 1, parsed.d);
     }
@@ -218,14 +226,10 @@ export function parseSpotPriceColumnHeader(rawHeader: string): SpotPriceColumn {
 }
 
 function sheetToObjectsFromHeaderRow(
-  worksheet: XLSX.WorkSheet,
+  worksheet: WorksheetData,
   scoreHeaderRow: (nonEmptyHeaders: string[]) => number
 ): { headers: string[]; rows: Array<Record<string, unknown>> } {
-  const matrix = XLSX.utils.sheet_to_json<unknown[]>(worksheet, {
-    header: 1,
-    defval: '',
-    raw: true,
-  });
+  const matrix = sheetToMatrix(worksheet);
 
   if (matrix.length === 0) {
     return { headers: [], rows: [] };
@@ -288,12 +292,12 @@ function sheetToObjectsFromHeaderRow(
   return { headers, rows };
 }
 
-export function readWorkbookFromBuffer(buffer: ArrayBuffer): XLSX.WorkBook {
-  return XLSX.read(buffer, { type: 'array', cellDates: false });
+export function readWorkbookFromBuffer(buffer: ArrayBuffer): WorkbookData {
+  return readWorkbook(buffer);
 }
 
 export function parseWorkbookTab(
-  workbook: XLSX.WorkBook,
+  workbook: WorkbookData,
   targetTabName = 'Consolidated'
 ): WorkbookParseResult {
   const sheetNames = workbook.SheetNames ?? [];
@@ -458,7 +462,7 @@ export function parseWorkbookTab(
 }
 
 export function parsePriceDataTab(
-  workbook: XLSX.WorkBook,
+  workbook: WorkbookData,
   priceTabName = 'Price Data'
 ): SpotPriceParseResult {
   const sheetNames = workbook.SheetNames ?? [];
@@ -591,7 +595,7 @@ export function extractFxRowsFromSpotPrices(
 }
 
 export function parseFxDataTab(
-  workbook: XLSX.WorkBook,
+  workbook: WorkbookData,
   fxTabName = 'FX Data'
 ): FxParseResult {
   const sheetNames = workbook.SheetNames ?? [];
@@ -672,7 +676,7 @@ export function parseFxDataTab(
 }
 
 export function parseRiskLimitsTab(
-  workbook: XLSX.WorkBook,
+  workbook: WorkbookData,
   limitsTabName = 'Risk Limits'
 ): RiskLimitParseResult {
   const sheetNames = workbook.SheetNames ?? [];
@@ -787,24 +791,43 @@ export function downloadExcelTemplate(
         ];
 
   // Consolidated headers at B2:K2 so P&L data starts at B3
-  const worksheet = XLSX.utils.aoa_to_sheet([]);
-  XLSX.utils.sheet_add_json(worksheet, sheetRows, { origin: 'B2' });
-  worksheet['!cols'] = [
-    { wch: 4 },
-    { wch: 12 },
-    { wch: 16 },
-    { wch: 14 },
-    { wch: 14 },
-    { wch: 18 },
-    { wch: 16 },
-    { wch: 16 },
-    { wch: 10 },
-    { wch: 20 },
-    { wch: 40 },
+  const consolidatedHeaders = [
+    'EOD',
+    'Trading Entity',
+    'Company',
+    'Desk',
+    'Strategy',
+    'Physical / Paper',
+    'P&L',
+    'Unit',
+    'Realized/Unrealized',
+    'Remarks',
+  ];
+  const consolidatedMatrix: unknown[][] = [
+    [],
+    ['', ...consolidatedHeaders],
+    ...sheetRows.map((row) => [
+      '',
+      row.EOD,
+      row['Trading Entity'],
+      row.Company,
+      row.Desk,
+      row.Strategy,
+      row['Physical / Paper'],
+      row['P&L'],
+      row.Unit,
+      row['Realized/Unrealized'],
+      row.Remarks,
+    ]),
   ];
 
-  const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(workbook, worksheet, tabName || 'Consolidated');
+  const sheetsToExport: ExportSheetSpec[] = [
+    {
+      name: tabName || 'Consolidated',
+      matrix: consolidatedMatrix,
+      colWidths: [4, 12, 16, 14, 14, 18, 16, 16, 10, 20, 40],
+    },
+  ];
 
   // Build unified Price Data tab starting at A1 (data at A2+), including USD/CAD & USD/MYR
   const exportPriceCols = [...priceColumns];
@@ -838,40 +861,41 @@ export function downloadExcelTemplate(
   mergedPriceRows.sort((a, b) => a.dateKey.localeCompare(b.dateKey));
 
   if (mergedPriceRows.length > 0 && exportPriceCols.length > 0) {
-    const priceSheetRows = mergedPriceRows.map((row) => {
+    const priceHeaderRow = ['Date', ...exportPriceCols.map((c) => c.key)];
+    const priceDataRows = mergedPriceRows.map((row) => {
       const fx = fxByDate.get(row.dateKey);
-      const obj: Record<string, string | number | null> = {
-        Date: row.dateLabel.replace(' ', '-'),
-      };
-      for (const col of exportPriceCols) {
-        const normKey = normalizeHeader(col.key);
-        let val = row.prices[col.key] ?? null;
-        if (val === null && fx) {
-          if (normKey === 'usdcad') val = fx.CAD;
-          else if (normKey === 'usdmyr') val = fx.MYR;
-        }
-        obj[col.key] = val;
-      }
-      return obj;
+      return [
+        row.dateLabel.replace(' ', '-'),
+        ...exportPriceCols.map((col) => {
+          const normKey = normalizeHeader(col.key);
+          let val = row.prices[col.key] ?? null;
+          if (val === null && fx) {
+            if (normKey === 'usdcad') val = fx.CAD;
+            else if (normKey === 'usdmyr') val = fx.MYR;
+          }
+          return val ?? '';
+        }),
+      ];
     });
-    const priceWs = XLSX.utils.json_to_sheet(priceSheetRows);
-    priceWs['!cols'] = [
-      { wch: 12 },
-      ...exportPriceCols.map((c) => ({ wch: Math.max(14, c.key.length + 3) })),
-    ];
-    XLSX.utils.book_append_sheet(workbook, priceWs, priceTabName || 'Price Data');
+    sheetsToExport.push({
+      name: priceTabName || 'Price Data',
+      matrix: [priceHeaderRow, ...priceDataRows],
+      colWidths: [12, ...exportPriceCols.map((c) => Math.max(14, c.key.length + 3))],
+    });
   }
 
   if (entityLimits && Object.keys(entityLimits).length > 0) {
-    const limitSheetRows = Object.entries(entityLimits).map(([entity, limit]) => ({
-      Entity: entity,
-      Limit: limit,
-      Unit: entityLimitUnits?.[entity] ?? 'USD',
-    }));
-    const limitsWs = XLSX.utils.json_to_sheet(limitSheetRows);
-    limitsWs['!cols'] = [{ wch: 16 }, { wch: 18 }, { wch: 10 }];
-    XLSX.utils.book_append_sheet(workbook, limitsWs, limitsTabName || 'Risk Limits');
+    const limitRows = Object.entries(entityLimits).map(([entity, limit]) => [
+      entity,
+      limit,
+      entityLimitUnits?.[entity] ?? 'USD',
+    ]);
+    sheetsToExport.push({
+      name: limitsTabName || 'Risk Limits',
+      matrix: [['Entity', 'Limit', 'Unit'], ...limitRows],
+      colWidths: [16, 18, 10],
+    });
   }
 
-  XLSX.writeFile(workbook, 'GREAT_PETRONAS_Trading_PnL_Template.xlsx');
+  downloadXlsxWorkbook('GREAT_PETRONAS_Trading_PnL_Template.xlsx', sheetsToExport);
 }

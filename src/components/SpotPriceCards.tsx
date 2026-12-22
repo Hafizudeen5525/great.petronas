@@ -11,6 +11,11 @@ import { InfoTip } from './InfoTip';
 interface SpotPriceCardsProps {
   summaries: SpotPriceSummary[];
   onQuickAddSpotPrice: () => void;
+  title?: string;
+  badgeText?: string;
+  actionLabel?: string;
+  tooltipText?: string;
+  emptyText?: string;
 }
 
 interface SparklineCardProps {
@@ -160,13 +165,25 @@ const SpotPriceCard: React.FC<SparklineCardProps> = ({ item }) => {
 export const SpotPriceCards: React.FC<SpotPriceCardsProps> = ({
   summaries,
   onQuickAddSpotPrice,
+  title = 'Spot Prices',
+  badgeText = 'SPOT',
+  actionLabel = 'Edit Prices',
+  tooltipText = 'Commodity market prices read dynamically from the Price Data tab. Hover any sparkline to inspect prior dates.',
+  emptyText = 'No spot price data loaded.',
 }) => {
+  const gridColsClass =
+    summaries.length <= 2
+      ? 'lg:grid-cols-2'
+      : summaries.length === 3 || summaries.length === 5 || summaries.length === 6
+        ? 'lg:grid-cols-3'
+        : 'lg:grid-cols-4';
+
   return (
-    <section aria-label="Spot Prices">
+    <section aria-label={title}>
       <div className="flex items-center justify-between gap-3 mb-3">
         <div className="flex items-center gap-2">
-          <h2 className="text-sm font-bold text-slate-800">Spot Prices</h2>
-          <InfoTip text="Market prices read dynamically from the Price Data tab. Hover any sparkline to inspect prior dates." />
+          <h2 className="text-sm font-bold text-slate-800">{title}</h2>
+          <InfoTip text={tooltipText} />
         </div>
 
         <button
@@ -175,14 +192,14 @@ export const SpotPriceCards: React.FC<SpotPriceCardsProps> = ({
           className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#007A76] bg-[#E6F6F5] hover:bg-[#d2efed] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
           <Plus className="w-3.5 h-3.5" />
-          Edit Prices
+          {actionLabel}
         </button>
       </div>
 
       {summaries.length > 0 && (
         <div className="bg-slate-900 text-slate-100 rounded-xl px-4 py-2.5 mb-4 flex items-center gap-5 overflow-x-auto custom-scrollbar">
           <span className="text-[11px] font-semibold text-[#2EC4B6] whitespace-nowrap shrink-0">
-            SPOT
+            {badgeText}
           </span>
           <div className="flex items-center gap-6 divide-x divide-slate-700/80">
             {summaries.map((item, idx) => {
@@ -222,16 +239,10 @@ export const SpotPriceCards: React.FC<SpotPriceCardsProps> = ({
 
       {summaries.length === 0 ? (
         <div className="bg-white border border-slate-200 rounded-2xl shadow-sm p-6 text-center text-xs text-slate-500">
-          No spot price data loaded.
+          {emptyText}
         </div>
       ) : (
-        <div
-          className={`grid grid-cols-1 sm:grid-cols-2 gap-4 ${
-            summaries.length === 3 || summaries.length === 5 || summaries.length === 6
-              ? 'lg:grid-cols-3'
-              : 'lg:grid-cols-4'
-          }`}
-        >
+        <div className={`grid grid-cols-1 sm:grid-cols-2 gap-4 ${gridColsClass}`}>
           {summaries.map((item) => (
             <SpotPriceCard key={item.key} item={item} />
           ))}

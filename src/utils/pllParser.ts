@@ -1,4 +1,9 @@
-import * as XLSX from 'xlsx';
+import {
+  WorkbookData,
+  downloadXlsxWorkbook,
+  parseExcelDateSerial,
+  sheetToMatrix,
+} from './xlsxLite';
 import {
   PLL_NET_INDICES,
   PLL_PAPER_INDICES,
@@ -30,7 +35,7 @@ const MONTH_NAMES = [
 function formatMonthCell(raw: unknown): string {
   if (raw === null || raw === undefined || raw === '') return '';
   if (typeof raw === 'number' && Number.isFinite(raw) && raw > 20000) {
-    const parsed = XLSX.SSF.parse_date_code(raw);
+    const parsed = parseExcelDateSerial(raw);
     if (parsed && parsed.y && parsed.m) {
       const yr = String(parsed.y).slice(-2);
       return `${MONTH_NAMES[parsed.m - 1] ?? 'Jan'}-${yr}`;
@@ -66,7 +71,7 @@ function normalizeBucket(raw: unknown): PnlStatusType {
 }
 
 export function parsePllMasterSheet(
-  workbook: XLSX.WorkBook,
+  workbook: WorkbookData,
   targetSheetName = 'Combined Master Sheet'
 ): PllMasterParseResult {
   const sheetNames = workbook.SheetNames ?? [];
@@ -87,11 +92,7 @@ export function parsePllMasterSheet(
   }
 
   const ws = workbook.Sheets[matchedSheet];
-  const matrix = XLSX.utils.sheet_to_json<unknown[]>(ws, {
-    header: 1,
-    defval: '',
-    raw: true,
-  });
+  const matrix = sheetToMatrix(ws);
 
   if (matrix.length < 2) {
     return {
@@ -313,8 +314,10 @@ export function downloadPllMasterTemplate(
     r.timeToClose ?? '',
   ]);
 
-  const ws = XLSX.utils.aoa_to_sheet([groupBannerRow, headerRow, ...dataMatrix]);
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, sheetName || 'Combined Master Sheet');
-  XLSX.writeFile(wb, 'GREAT_PLL_Combined_Master_Sheet.xlsx');
+  downloadXlsxWorkbook('GREAT_PLL_Combined_Master_Sheet.xlsx', [
+    {
+      name: sheetName || 'Combined Master Sheet',
+      matrix: [groupBannerRow, headerRow, ...dataMatrix],
+    },
+  ]);
 }

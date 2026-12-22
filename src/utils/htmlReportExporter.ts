@@ -142,10 +142,18 @@ export function buildInteractiveHtmlDocument(
   .bar-fill { height: 100%; background: #00A19C; transition: width 0.25s ease; }
 
   /* Remarks */
-  .remark-card { padding: 14px 20px; display: flex; align-items: center; gap: 14px; border-left: 4px solid #00A19C; }
+  .remark-card { padding: 14px 20px; display: flex; align-items: flex-start; gap: 14px; border-left: 4px solid #00A19C; }
   .remark-icon { width: 34px; height: 34px; border-radius: 10px; background: #E6F6F5; color: #007A76; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
   .remark-title { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: #64748B; }
-  .remark-body { margin: 3px 0 0; font-size: 14px; color: #334155; line-height: 1.5; }
+  .remark-body { margin: 4px 0 0; font-size: 14px; color: #334155; line-height: 1.5; }
+  .remark-body p { margin: 0 0 4px; }
+  .remark-body p:last-child { margin-bottom: 0; }
+  .remark-body ul, .remark-editable ul { margin: 4px 0; padding-left: 20px; list-style-type: disc; }
+  .remark-editor-box { margin-top: 8px; border: 1px solid #CBD5E1; border-radius: 10px; overflow: hidden; background: #FFFFFF; }
+  .remark-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 6px 8px; background: #F8FAFC; border-bottom: 1px solid #E2E8F0; }
+  .remark-toolbar button { border: 0; background: transparent; color: #475569; font-size: 11px; font-weight: 700; padding: 4px 8px; border-radius: 6px; cursor: pointer; }
+  .remark-toolbar button:hover { background: #E2E8F0; color: #0F172A; }
+  .remark-editable { min-height: 64px; max-height: 180px; overflow-y: auto; padding: 8px 10px; font-size: 13px; color: #1E293B; line-height: 1.5; outline: none; }
 
   /* Section Headers */
   .sec-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
@@ -196,8 +204,10 @@ export function buildInteractiveHtmlDocument(
   .ticker-item:first-of-type { padding-left: 0; border-left: 0; }
 
   .spot-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
-  @media (max-width: 1120px) { .spot-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-  @media (max-width: 620px) { .spot-grid { grid-template-columns: 1fr; } }
+  .spot-grid.cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .spot-grid.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  @media (max-width: 1120px) { .spot-grid, .spot-grid.cols-2, .spot-grid.cols-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 620px) { .spot-grid, .spot-grid.cols-2, .spot-grid.cols-3 { grid-template-columns: 1fr; } }
 
   .spot-card { padding: 16px; display: flex; flex-direction: column; justify-content: space-between; }
   .spot-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
@@ -340,6 +350,15 @@ export function buildInteractiveHtmlDocument(
       </div>
       <div class="ticker" id="spot-ticker" style="display:none;"></div>
       <div class="spot-grid" id="spot-grid"></div>
+    </section>
+
+    <!-- Exchange Rates -->
+    <section>
+      <div class="sec-head">
+        <h2 class="sec-title">Exchange Rates</h2>
+      </div>
+      <div class="ticker" id="fx-ticker" style="display:none;"></div>
+      <div class="spot-grid cols-2" id="fx-grid"></div>
     </section>
 
     <!-- EOD Ledger -->
@@ -1002,9 +1021,19 @@ export function buildInteractiveHtmlDocument(
       tt.style.display = 'block';
     }
 
-    function computeSpotSummaries() {
-      var rows = (DATA.priceRows || []).slice().sort(function (a, b) { return a.dateKey.localeCompare(b.dateKey); });
-      var cols = DATA.priceColumns || [];
+    function isFxCol(col) {
+      var unitL = String((col && col.unit) || '').trim().toLowerCase();
+      if (unitL === 'fx rate' || unitL === 'fx') return true;
+      var k = String((col && col.key) || '').trim();
+      var l = String((col && col.label) || '').trim();
+      if (/^[A-Z]{3}\s*\/\s*[A-Z]{3}$/i.test(k) || /^[A-Z]{3}\s*\/\s*[A-Z]{3}$/i.test(l)) return true;
+      var nk = k.toLowerCase().replace(/[^a-z0-9]/g, '');
+      return nk === 'usdmyr' || nk === 'usdcad' || nk === 'myrusd' || nk === 'cadusd';
+    }
+
+    function computeSpotSummariesFrom(rowsInput, colsInput) {
+      var rows = (rowsInput || []).slice().sort(function (a, b) { return a.dateKey.localeCompare(b.dateKey); });
+      var cols = colsInput || [];
       var out = [];
       for (var c = 0; c < cols.length; c++) {
         var col = cols[c];
@@ -1036,18 +1065,43 @@ export function buildInteractiveHtmlDocument(
       return out;
     }
 
-    function renderSpots() {
-      var spots = computeSpotSummaries();
-      var ticker = document.getElementById('spot-ticker');
-      var grid = document.getElementById('spot-grid');
+    function buildFallbackFxSummaries() {
+      var fxCols = [
+        { key: 'USD/CAD', label: 'USD/CAD', unit: 'FX Rate' },
+        { key: 'USD/MYR', label: 'USD/MYR', unit: 'FX Rate' }
+      ];
+      var fxRows = DATA.historicalFxRows || [];
+      if (fxRows.length > 0) {
+        var rows = fxRows.map(function (r) {
+          return { dateKey: r.dateKey, dateLabel: r.dateLabel, prices: { 'USD/CAD': r.CAD, 'USD/MYR': r.MYR } };
+        });
+        return computeSpotSummariesFrom(rows, fxCols);
+      }
+      return computeSpotSummariesFrom([{
+        dateKey: 'latest',
+        dateLabel: 'Latest',
+        prices: {
+          'USD/CAD': (DATA.fxRates && DATA.fxRates.CAD) || 1.41,
+          'USD/MYR': (DATA.fxRates && DATA.fxRates.MYR) || 4.45
+        }
+      }], fxCols);
+    }
+
+    function renderMarketGroup(spots, tickerId, gridId, badgeText, emptyMsg, gradPrefix) {
+      var ticker = document.getElementById(tickerId);
+      var grid = document.getElementById(gridId);
+      grid.classList.remove('cols-2', 'cols-3');
+      if (spots.length <= 2) grid.classList.add('cols-2');
+      else if (spots.length === 3 || spots.length === 5 || spots.length === 6) grid.classList.add('cols-3');
+
       if (!spots.length) {
         ticker.style.display = 'none';
-        grid.innerHTML = '<div class="card" style="grid-column:1/-1;padding:24px;text-align:center;color:#64748B;font-size:12px;">No spot price data loaded.</div>';
+        grid.innerHTML = '<div class="card" style="grid-column:1/-1;padding:24px;text-align:center;color:#64748B;font-size:12px;">' + esc(emptyMsg) + '</div>';
         return;
       }
 
       ticker.style.display = 'flex';
-      ticker.innerHTML = '<span style="font-size:11px;font-weight:700;color:#2EC4B6;flex-shrink:0;">SPOT</span>' +
+      ticker.innerHTML = '<span style="font-size:11px;font-weight:700;color:#2EC4B6;flex-shrink:0;">' + esc(badgeText) + '</span>' +
         spots.map(function (sp) {
           var up = sp.change >= 0;
           return '<div class="ticker-item tabnum">' +
@@ -1072,6 +1126,7 @@ export function buildInteractiveHtmlDocument(
         var ld = pts.map(function (p, i) { return (i ? 'L' : 'M') + ' ' + p.x.toFixed(1) + ' ' + p.y.toFixed(1); }).join(' ');
         var ad = ld + ' L ' + pts[pts.length - 1].x.toFixed(1) + ' ' + h + ' L ' + pts[0].x.toFixed(1) + ' ' + h + ' Z';
         var lastPt = pts[pts.length - 1];
+        var gid = gradPrefix + '-' + idx;
 
         return '<div class="card spot-card" data-spot-idx="' + idx + '">' +
           '<div>' +
@@ -1086,8 +1141,8 @@ export function buildInteractiveHtmlDocument(
           '</div>' +
           '<div class="spot-spark">' +
             '<svg viewBox="0 0 ' + w + ' ' + h + '" data-spot-svg="' + idx + '">' +
-              '<defs><linearGradient id="spg-' + idx + '" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="' + stroke + '" stop-opacity="0.18"/><stop offset="100%" stop-color="' + stroke + '" stop-opacity="0.01"/></linearGradient></defs>' +
-              '<path d="' + ad + '" fill="url(#spg-' + idx + ')"/>' +
+              '<defs><linearGradient id="' + gid + '" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="' + stroke + '" stop-opacity="0.18"/><stop offset="100%" stop-color="' + stroke + '" stop-opacity="0.01"/></linearGradient></defs>' +
+              '<path d="' + ad + '" fill="url(#' + gid + ')"/>' +
               '<path d="' + ld + '" fill="none" stroke="' + stroke + '" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>' +
               '<circle data-role="sp-dot" cx="' + lastPt.x.toFixed(1) + '" cy="' + lastPt.y.toFixed(1) + '" r="3.5" fill="#FFFFFF" stroke="' + stroke + '" stroke-width="2"/>' +
             '</svg>' +
@@ -1126,6 +1181,18 @@ export function buildInteractiveHtmlDocument(
           setIdx(sp.history.length - 1);
         });
       });
+    }
+
+    function renderSpots() {
+      var allCols = DATA.priceColumns || [];
+      var commodityCols = allCols.filter(function (c) { return !isFxCol(c); });
+      var fxCols = allCols.filter(function (c) { return isFxCol(c); });
+      var commoditySpots = computeSpotSummariesFrom(DATA.priceRows, commodityCols);
+      var fxSpots = computeSpotSummariesFrom(DATA.priceRows, fxCols);
+      if (!fxSpots.length) fxSpots = buildFallbackFxSummaries();
+
+      renderMarketGroup(commoditySpots, 'spot-ticker', 'spot-grid', 'SPOT', 'No commodity spot price data loaded.', 'spg');
+      renderMarketGroup(fxSpots, 'fx-ticker', 'fx-grid', 'FX', 'No exchange rate data loaded.', 'fxg');
     }
 
     function renderLedger() {
@@ -1325,38 +1392,127 @@ export function buildInteractiveHtmlDocument(
           '</div>' +
         '</div>';
 
+      // Safe allowlisted rich-text helpers for Movement Remarks
+      function detectRemTone(el) {
+        var dt = el.getAttribute('data-tone');
+        if (dt === 'pos' || dt === 'neg') return dt;
+        var comb = ((el.getAttribute('color') || '') + ' ' + (el.getAttribute('style') || '')).toLowerCase();
+        if (comb.indexOf('#007a76') !== -1 || comb.indexOf('#00a19c') !== -1 || comb.indexOf('rgb(0, 122, 118)') !== -1 || comb.indexOf('rgb(0, 161, 156)') !== -1) return 'pos';
+        if (comb.indexOf('#dc2626') !== -1 || comb.indexOf('rgb(220, 38, 38)') !== -1 || comb.indexOf('red') !== -1) return 'neg';
+        return null;
+      }
+
+      function cloneSafeRemarkNode(node) {
+        if (node.nodeType === 3) {
+          return document.createTextNode(node.textContent || '');
+        }
+        if (node.nodeType !== 1) return null;
+        var tag = node.tagName.toLowerCase();
+        if (tag === 'script' || tag === 'style' || tag === 'iframe' || tag === 'object') return null;
+
+        var outEl = null;
+        if (tag === 'strong' || tag === 'b') outEl = document.createElement('strong');
+        else if (tag === 'em' || tag === 'i') outEl = document.createElement('em');
+        else if (tag === 'u') outEl = document.createElement('u');
+        else if (tag === 'ul' || tag === 'ol') outEl = document.createElement('ul');
+        else if (tag === 'li') outEl = document.createElement('li');
+        else if (tag === 'br') return document.createElement('br');
+        else if (tag === 'p' || tag === 'div') outEl = document.createElement('p');
+        else outEl = document.createElement('span');
+
+        var tone = detectRemTone(node);
+        if (tone === 'pos') {
+          outEl.setAttribute('data-tone', 'pos');
+          outEl.style.color = '#007A76';
+          outEl.style.fontWeight = '600';
+        } else if (tone === 'neg') {
+          outEl.setAttribute('data-tone', 'neg');
+          outEl.style.color = '#DC2626';
+          outEl.style.fontWeight = '600';
+        }
+
+        var st = (node.getAttribute('style') || '').toLowerCase();
+        if (st.indexOf('font-weight: bold') !== -1 || st.indexOf('font-weight: 700') !== -1) outEl.style.fontWeight = '700';
+        if (st.indexOf('font-style: italic') !== -1) outEl.style.fontStyle = 'italic';
+        if (st.indexOf('underline') !== -1) outEl.style.textDecoration = 'underline';
+
+        node.childNodes.forEach(function (ch) {
+          var cloned = cloneSafeRemarkNode(ch);
+          if (cloned) outEl.appendChild(cloned);
+        });
+        return outEl;
+      }
+
+      function populateSafeRemarkInto(rawHtml, containerEl) {
+        while (containerEl.firstChild) containerEl.removeChild(containerEl.firstChild);
+        var doc = new DOMParser().parseFromString(String(rawHtml || ''), 'text/html');
+        doc.body.childNodes.forEach(function (ch) {
+          var cloned = cloneSafeRemarkNode(ch);
+          if (cloned) containerEl.appendChild(cloned);
+        });
+      }
+
+      function serializeSafeRemarkFrom(containerEl) {
+        var wrapper = document.createElement('div');
+        containerEl.childNodes.forEach(function (ch) {
+          var cloned = cloneSafeRemarkNode(ch);
+          if (cloned) wrapper.appendChild(cloned);
+        });
+        return wrapper.innerHTML.trim();
+      }
+
       // Remarks Banner
       var remEl = document.getElementById('remark-banner');
       if (mover) {
         remEl.style.display = 'flex';
         var scopeKey = state.selectedEntity || 'GROUP';
         var cause = formatRemarkCause(mover.latestRemarks);
-        var autoPlain = state.selectedEntity
-          ? 'The main driver for ' + mover.entity + ' is caused by ' + cause + ', moving the portfolio by ' + fmtSignedMil(mover.dailyChange) + ' (' + fmtPct(mover.dailyChangePct) + ').'
-          : 'The main driver is caused by ' + cause + ', mainly affecting ' + mover.entity + ' portfolio by ' + fmtSignedMil(mover.dailyChange) + ' (' + fmtPct(mover.dailyChangePct) + ').';
+        var mTone = mover.dailyChange >= 0 ? 'pos' : 'neg';
+        var autoRich = state.selectedEntity
+          ? 'The main driver for <strong>' + esc(mover.entity) + '</strong> is caused by <strong>' + esc(cause) + '</strong>, moving the portfolio by <span data-tone="' + mTone + '"><strong>' + esc(fmtSignedMil(mover.dailyChange)) + '</strong></span> (' + esc(fmtPct(mover.dailyChangePct)) + ').'
+          : 'The main driver is caused by <strong>' + esc(cause) + '</strong>, mainly affecting <strong>' + esc(mover.entity) + '</strong> portfolio by <span data-tone="' + mTone + '"><strong>' + esc(fmtSignedMil(mover.dailyChange)) + '</strong></span> (' + esc(fmtPct(mover.dailyChangePct)) + ').';
         var customRem = state.customRemarks[scopeKey];
-        var mCls = mover.dailyChange >= 0 ? 'text-pos-deep' : 'text-neg';
-        var txtHtml = customRem
-          ? esc(customRem)
-          : (state.selectedEntity
-              ? 'The main driver for <strong style="color:#0F172A;">' + esc(mover.entity) + '</strong> is caused by <strong style="color:#0F172A;">' + esc(cause) + '</strong>, moving the portfolio by <strong class="tabnum ' + mCls + '">' + esc(fmtSignedMil(mover.dailyChange)) + '</strong> <span class="tabnum" style="font-size:12px;color:#64748B;">(' + esc(fmtPct(mover.dailyChangePct)) + ')</span>.'
-              : 'The main driver is caused by <strong style="color:#0F172A;">' + esc(cause) + '</strong>, mainly affecting <strong style="color:#0F172A;">' + esc(mover.entity) + '</strong> portfolio by <strong class="tabnum ' + mCls + '">' + esc(fmtSignedMil(mover.dailyChange)) + '</strong> <span class="tabnum" style="font-size:12px;color:#64748B;">(' + esc(fmtPct(mover.dailyChangePct)) + ')</span>.');
 
         if (state.isEditingRemark) {
           remEl.innerHTML =
             '<div class="remark-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></div>' +
             '<div style="flex:1;min-width:0;">' +
               '<div class="remark-title">Movement Remarks</div>' +
-              '<textarea id="remark-edit-box" rows="2" style="width:100%;margin-top:6px;padding:8px 10px;font-size:13px;border:1px solid #CBD5E1;border-radius:8px;font-family:inherit;outline:none;">' + esc(customRem || autoPlain) + '</textarea>' +
-              '<div style="display:flex;gap:8px;margin-top:6px;">' +
+              '<div class="remark-editor-box">' +
+                '<div class="remark-toolbar">' +
+                  '<button type="button" data-cmd="bold"><strong>B</strong></button>' +
+                  '<button type="button" data-cmd="italic"><em>I</em></button>' +
+                  '<button type="button" data-cmd="underline"><u>U</u></button>' +
+                  '<button type="button" data-cmd="insertUnorderedList">• List</button>' +
+                  '<button type="button" data-tone="#007A76" style="color:#007A76;">Teal</button>' +
+                  '<button type="button" data-tone="#DC2626" style="color:#DC2626;">Red</button>' +
+                  '<button type="button" data-cmd="removeFormat">Clear</button>' +
+                '</div>' +
+                '<div id="remark-edit-box" class="remark-editable" contenteditable="true"></div>' +
+              '</div>' +
+              '<div style="display:flex;gap:8px;margin-top:8px;">' +
                 '<button type="button" id="btn-remark-save" class="btn-light" style="background:#00A19C;color:#FFFFFF;">Save</button>' +
                 '<button type="button" id="btn-remark-cancel" class="btn-light" style="background:#F1F5F9;color:#475569;">Cancel</button>' +
                 (customRem ? '<button type="button" id="btn-remark-reset" class="btn-light" style="background:#FEF2F2;color:#DC2626;">Reset Auto</button>' : '') +
               '</div>' +
             '</div>';
+
+          var editBox = document.getElementById('remark-edit-box');
+          populateSafeRemarkInto(customRem || autoRich, editBox);
+          remEl.querySelectorAll('.remark-toolbar button').forEach(function (tBtn) {
+            tBtn.addEventListener('mousedown', function (e) { e.preventDefault(); });
+            tBtn.addEventListener('click', function () {
+              editBox.focus();
+              document.execCommand('styleWithCSS', false, 'false');
+              var cmd = tBtn.getAttribute('data-cmd');
+              var toneHex = tBtn.getAttribute('data-tone');
+              if (cmd) document.execCommand(cmd, false, null);
+              else if (toneHex) document.execCommand('foreColor', false, toneHex);
+            });
+          });
           document.getElementById('btn-remark-save').addEventListener('click', function () {
-            var v = document.getElementById('remark-edit-box').value.trim();
-            if (v) state.customRemarks[scopeKey] = v;
+            var cleanedHtml = serializeSafeRemarkFrom(editBox);
+            if (cleanedHtml && editBox.textContent.trim()) state.customRemarks[scopeKey] = cleanedHtml;
             else delete state.customRemarks[scopeKey];
             state.isEditingRemark = false;
             renderAll();
@@ -1374,7 +1530,8 @@ export function buildInteractiveHtmlDocument(
         } else {
           remEl.innerHTML =
             '<div class="remark-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></div>' +
-            '<div style="flex:1;min-width:0;"><div style="display:flex;align-items:center;justify-content:space-between;gap:8px;"><div class="remark-title">Movement Remarks</div><button type="button" id="btn-remark-edit" class="btn-light" style="padding:3px 9px;font-size:11px;">Edit</button></div><p class="remark-body">' + txtHtml + '</p></div>';
+            '<div style="flex:1;min-width:0;"><div style="display:flex;align-items:center;justify-content:space-between;gap:8px;"><div class="remark-title">Movement Remarks</div><button type="button" id="btn-remark-edit" class="btn-light" style="padding:3px 9px;font-size:11px;">Edit</button></div><div id="remark-body-display" class="remark-body"></div></div>';
+          populateSafeRemarkInto(customRem || autoRich, document.getElementById('remark-body-display'));
           document.getElementById('btn-remark-edit').addEventListener('click', function () {
             state.isEditingRemark = true;
             renderAll();
