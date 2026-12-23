@@ -20,6 +20,7 @@ import {
   FileText,
   Globe,
   Pencil,
+  LogOut,
 } from 'lucide-react';
 import { WorkbookData } from './utils/xlsxLite';
 import {
@@ -90,6 +91,7 @@ import {
   FormattedRemarkEditor,
 } from './components/FormattedRemarkEditor';
 import { sanitizeRemarkHtml } from './utils/remarkFormatting';
+import { useEntraAuth } from './components/AuthGate';
 
 type ActiveTab = 'dashboard' | 'pll-deep-dive' | 'data-input';
 
@@ -107,6 +109,7 @@ const STORAGE_PNL_RECORDS_KEY = 'great_pnl_records_v1';
 const STORAGE_PNL_SOURCE_KEY = 'great_pnl_source_v1';
 
 export default function App() {
+  const auth = useEntraAuth();
   const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
   const [dataInputTarget, setDataInputTarget] = useState<{
     tab: 'import' | 'pnl' | 'market' | 'limits';
@@ -1467,6 +1470,32 @@ export default function App() {
           <Upload className="w-3.5 h-3.5 text-[#2EC4B6]" />
           Import Excel
         </button>
+
+        {auth.isAuthenticated && (
+          <div className="pt-3 mt-1 border-t border-slate-800 flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-slate-100 truncate">
+                {auth.userName || 'Organization User'}
+              </p>
+              {auth.userEmail && (
+                <p className="text-[11px] text-slate-400 truncate">
+                  {auth.userEmail}
+                </p>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                void auth.signOut();
+              }}
+              className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors shrink-0 cursor-pointer"
+              title="Sign out"
+              aria-label="Sign out"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
+        )}
       </div>
     </>
   );
