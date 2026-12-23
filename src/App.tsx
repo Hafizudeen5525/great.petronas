@@ -79,6 +79,7 @@ import { downloadInteractiveHtmlReport } from './utils/htmlReportExporter';
 import { GreatLogo } from './components/GreatLogo';
 import { InfoTip } from './components/InfoTip';
 import { HistoricalPnlCharts, MddChartView } from './components/HistoricalPnlCharts';
+import { EntityComparisonChart } from './components/EntityComparisonChart';
 import { SpotPriceCards } from './components/SpotPriceCards';
 import { EntityLedgerTable } from './components/EntityLedgerTable';
 import { DataInputView } from './components/DataInputView';
@@ -2817,14 +2818,25 @@ export default function App() {
                               className={`mt-3 pt-2.5 border-t ${
                                 isSelected ? 'border-slate-800' : 'border-slate-100'
                               }`}
+                              title={`Utilized: ${formatCurrency(
+                                Math.abs(item.maxDrawdownAmount),
+                                false,
+                                currency,
+                                UNIT_FX_RATES
+                              )} of ${formatCurrency(
+                                item.mddLimit,
+                                false,
+                                currency,
+                                UNIT_FX_RATES
+                              )} (${getEntityLimitName(item.entity)})`}
                             >
-                              <div className="flex items-center justify-between text-[11px] tabular-nums mb-1.5 gap-1">
+                              <div className="flex items-center justify-between text-[11px] tabular-nums mb-1 gap-1.5">
                                 <span
-                                  className={`truncate ${
+                                  className={`truncate font-medium ${
                                     isSelected ? 'text-slate-400' : 'text-slate-500'
                                   }`}
                                 >
-                                  {getEntityLimitName(item.entity)} ({formatCurrency(item.mddLimit, true, currency, UNIT_FX_RATES)})
+                                  Limits Utilization
                                 </span>
                                 <span className={`font-bold shrink-0 ${utilTextClass}`}>
                                   {item.mddUtilizationPct.toFixed(1)}%
@@ -2845,6 +2857,27 @@ export default function App() {
                                   }}
                                 />
                               </div>
+                              <div
+                                className={`mt-1.5 flex items-center justify-between gap-1 text-[10px] tabular-nums ${
+                                  isSelected ? 'text-slate-400' : 'text-slate-500'
+                                }`}
+                              >
+                                <span
+                                  className={`font-semibold truncate ${
+                                    isSelected ? 'text-slate-200' : 'text-slate-700'
+                                  }`}
+                                >
+                                  {formatCurrency(
+                                    Math.abs(item.maxDrawdownAmount),
+                                    true,
+                                    currency,
+                                    UNIT_FX_RATES
+                                  )}
+                                </span>
+                                <span className="shrink-0 opacity-85">
+                                  / {formatCurrency(item.mddLimit, true, currency, UNIT_FX_RATES)}
+                                </span>
+                              </div>
                             </div>
                           </motion.button>
                         );
@@ -2863,6 +2896,19 @@ export default function App() {
                     currency={currency}
                     chartView={chartView}
                     onChartViewChange={setChartView}
+                  />
+
+                  {/* 3b. Entity P&L Overlaid vs PETRONAS Group Trend */}
+                  <EntityComparisonChart
+                    records={records}
+                    consolidatedSeries={consolidatedSeries}
+                    entityNames={entitySummaries.map((e) => e.entity)}
+                    selectedEntity={selectedEntity}
+                    statusFilter={statusFilter}
+                    onStatusFilterChange={setStatusFilter}
+                    currency={currency}
+                    fxRates={fxRates}
+                    historicalFxRows={historicalFxRows}
                   />
 
                   {/* 4a. Commodity Spot Prices Ticker & Dynamic Price Cards */}

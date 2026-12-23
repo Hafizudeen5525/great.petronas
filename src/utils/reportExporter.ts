@@ -306,18 +306,23 @@ function buildReportSvg(input: DashboardReportInput): string {
         Math.max(0, item.mddUtilizationPct)
       ) * ((entCardW - 24) / 100);
 
+      const utilizedVal = Math.abs(item.maxDrawdownAmount);
+      const amtFill = isSel ? '#E2E8F0' : '#334155';
+
       return `
         <g>
-          <rect x="${x}" y="${y}" width="${entCardW}" height="96" rx="12" fill="${bg}" stroke="${border}" stroke-width="${isSel ? 1.5 : 1}" />
-          <text x="${x + 12}" y="${y + 20}" font-size="12" font-weight="700" fill="${titleFill}">${esc(item.entity)}</text>
-          <text x="${x + entCardW - 12}" y="${y + 20}" text-anchor="end" font-size="10.5" fill="${subFill}">${item.sharePct.toFixed(1)}%</text>
-          <text x="${x + 12}" y="${y + 42}" font-size="14.5" font-weight="700" fill="${valFill}">${esc(fmt(item.latestPnl, true))}</text>
-          <text x="${x + 12}" y="${y + 58}" font-size="10.5" font-weight="600" fill="${deltaColor}">${esc(fmtSigned(item.dailyChange, true))} (${esc(formatSignedPercent(item.dailyChangePct))})</text>
-          <line x1="${x + 12}" y1="${y + 68}" x2="${x + entCardW - 12}" y2="${y + 68}" stroke="${isSel ? '#1E293B' : '#F1F5F9'}" stroke-width="1" />
-          <text x="${x + 12}" y="${y + 81}" font-size="9.5" fill="${subFill}">${esc(limitNameFor(item.entity))} ${esc(fmt(item.mddLimit, true))}</text>
-          <text x="${x + entCardW - 12}" y="${y + 81}" text-anchor="end" font-size="10" font-weight="700" fill="${barFill}">${item.mddUtilizationPct.toFixed(1)}%</text>
-          <rect x="${x + 12}" y="${y + 86}" width="${entCardW - 24}" height="4" rx="2" fill="${barBg}" />
-          <rect x="${x + 12}" y="${y + 86}" width="${barFillW.toFixed(1)}" height="4" rx="2" fill="${barFill}" />
+          <rect x="${x}" y="${y}" width="${entCardW}" height="100" rx="12" fill="${bg}" stroke="${border}" stroke-width="${isSel ? 1.5 : 1}" />
+          <text x="${x + 12}" y="${y + 19}" font-size="12" font-weight="700" fill="${titleFill}">${esc(item.entity)}</text>
+          <text x="${x + entCardW - 12}" y="${y + 19}" text-anchor="end" font-size="10.5" fill="${subFill}">${item.sharePct.toFixed(1)}%</text>
+          <text x="${x + 12}" y="${y + 39}" font-size="14.5" font-weight="700" fill="${valFill}">${esc(fmt(item.latestPnl, true))}</text>
+          <text x="${x + 12}" y="${y + 54}" font-size="10" font-weight="600" fill="${deltaColor}">${esc(fmtSigned(item.dailyChange, true))} (${esc(formatSignedPercent(item.dailyChangePct))})</text>
+          <line x1="${x + 12}" y1="${y + 62}" x2="${x + entCardW - 12}" y2="${y + 62}" stroke="${isSel ? '#1E293B' : '#F1F5F9'}" stroke-width="1" />
+          <text x="${x + 12}" y="${y + 74}" font-size="9" font-weight="500" fill="${subFill}">Limits Utilization</text>
+          <text x="${x + entCardW - 12}" y="${y + 74}" text-anchor="end" font-size="9.5" font-weight="700" fill="${barFill}">${item.mddUtilizationPct.toFixed(1)}%</text>
+          <rect x="${x + 12}" y="${y + 78}" width="${entCardW - 24}" height="4" rx="2" fill="${barBg}" />
+          <rect x="${x + 12}" y="${y + 78}" width="${barFillW.toFixed(1)}" height="4" rx="2" fill="${barFill}" />
+          <text x="${x + 12}" y="${y + 92}" font-size="8.5" font-weight="700" fill="${amtFill}">${esc(fmt(utilizedVal, true))}</text>
+          <text x="${x + entCardW - 12}" y="${y + 92}" text-anchor="end" font-size="8.5" fill="${subFill}">/ ${esc(fmt(item.mddLimit, true))}</text>
         </g>
       `;
     })

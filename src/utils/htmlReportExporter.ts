@@ -180,11 +180,15 @@ export function buildInteractiveHtmlDocument(
   .ent-delta { margin-top: 4px; font-size: 11.5px; font-weight: 600; }
   .ent-foot { margin-top: 12px; padding-top: 10px; border-top: 1px solid #F1F5F9; }
   .ent-card.selected .ent-foot { border-top-color: #1E293B; }
-  .ent-mdd-row { display: flex; justify-content: space-between; font-size: 11px; margin-bottom: 6px; color: #64748B; }
+  .ent-mdd-row { display: flex; justify-content: space-between; font-size: 11px; margin-bottom: 4px; color: #64748B; }
   .ent-card.selected .ent-mdd-row { color: #94A3B8; }
   .ent-bar-track { height: 6px; background: #F1F5F9; border-radius: 999px; overflow: hidden; }
   .ent-card.selected .ent-bar-track { background: #1E293B; }
   .ent-bar-fill { height: 100%; border-radius: 999px; transition: width 0.25s; }
+  .ent-amt-row { display: flex; justify-content: space-between; align-items: center; gap: 4px; margin-top: 6px; font-size: 10px; color: #64748B; }
+  .ent-amt-row strong { color: #334155; font-weight: 600; }
+  .ent-card.selected .ent-amt-row { color: #94A3B8; }
+  .ent-card.selected .ent-amt-row strong { color: #E2E8F0; }
 
   /* Charts */
   .chart-card { padding: 20px 22px; }
@@ -1551,13 +1555,15 @@ export function buildInteractiveHtmlDocument(
         var dCol = pos ? (sel ? '#2EC4B6' : '#00A19C') : (sel ? '#F87171' : '#DC2626');
         var uCol = item.healthStatus === 'breach' ? (sel ? '#FCA5A5' : '#DC2626') : (item.healthStatus === 'warning' ? (sel ? '#FCD34D' : '#D97706') : (sel ? '#2EC4B6' : '#007A76'));
 
-        return '<button type="button" class="' + cls + '" data-entity="' + esc(item.entity) + '">' +
+        var utilizedAmt = Math.abs(item.maxDrawdownAmount || 0);
+        return '<button type="button" class="' + cls + '" data-entity="' + esc(item.entity) + '" title="Utilized: ' + esc(fmtCur(utilizedAmt, false)) + ' of ' + esc(fmtCur(item.mddLimit, false)) + ' (' + esc(limitName(item.entity)) + ')">' +
           '<div class="ent-top"><span class="ent-name">' + esc(item.entity) + '</span><span class="ent-share tabnum">' + item.sharePct.toFixed(1) + '% ›</span></div>' +
           '<p class="ent-pnl tabnum">' + esc(fmtCur(item.latestPnl, true)) + '</p>' +
           '<div class="ent-delta tabnum" style="color:' + dCol + ';">' + esc(fmtSignedCur(item.dailyChange, true)) + ' <span style="font-size:11px;opacity:0.8;">(' + esc(fmtPct(item.dailyChangePct)) + ')</span></div>' +
           '<div class="ent-foot">' +
-            '<div class="ent-mdd-row tabnum"><span>' + esc(limitName(item.entity)) + ' (' + esc(fmtCur(item.mddLimit, true)) + ')</span><strong style="color:' + uCol + ';">' + item.mddUtilizationPct.toFixed(1) + '%</strong></div>' +
+            '<div class="ent-mdd-row tabnum"><span>Limits Utilization</span><strong style="color:' + uCol + ';">' + item.mddUtilizationPct.toFixed(1) + '%</strong></div>' +
             '<div class="ent-bar-track"><div class="ent-bar-fill" style="width:' + Math.min(100, Math.max(0, item.mddUtilizationPct)).toFixed(1) + '%;background:' + barHex + ';"></div></div>' +
+            '<div class="ent-amt-row tabnum"><strong>' + esc(fmtCur(utilizedAmt, true)) + '</strong><span>/ ' + esc(fmtCur(item.mddLimit, true)) + '</span></div>' +
           '</div>' +
         '</button>';
       }).join('');
