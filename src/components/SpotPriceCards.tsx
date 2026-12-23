@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { TrendingUp, TrendingDown, Plus } from 'lucide-react';
 import { SpotPriceSummary } from '../types/pnl';
 import {
@@ -24,6 +24,26 @@ interface SparklineCardProps {
 
 const SpotPriceCard: React.FC<SparklineCardProps> = ({ item }) => {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const [svgWidth, setSvgWidth] = useState<number>(220);
+
+  useEffect(() => {
+    const el = svgRef.current;
+    if (!el) return;
+
+    const updateWidth = () => {
+      const next = Math.round(el.getBoundingClientRect().width);
+      if (next > 0) {
+        setSvgWidth((prev) => (prev === next ? prev : next));
+      }
+    };
+
+    updateWidth();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(updateWidth);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   const isUp = item.change >= 0;
   const strokeColor = isUp ? '#00A19C' : '#DC2626';
@@ -33,10 +53,11 @@ const SpotPriceCard: React.FC<SparklineCardProps> = ({ item }) => {
       ? item.history[hoverIdx]
       : item.history[item.history.length - 1];
 
-  const width = 220;
+  const width = Math.max(80, svgWidth);
   const height = 40;
-  const padX = 4;
+  const padX = 5;
   const padY = 6;
+  const innerWidth = Math.max(1, width - padX * 2);
   const prices = item.history.map((h) => h.price);
   const minP = Math.min(...prices);
   const maxP = Math.max(...prices);
@@ -46,7 +67,7 @@ const SpotPriceCard: React.FC<SparklineCardProps> = ({ item }) => {
     const x =
       item.history.length === 1
         ? width / 2
-        : padX + (i / (item.history.length - 1)) * (width - padX * 2);
+        : padX + (i / (item.history.length - 1)) * innerWidth;
     const y = padY + (1 - (h.price - minP) / span) * (height - padY * 2);
     return { x, y, ...h };
   });
@@ -71,7 +92,8 @@ const SpotPriceCard: React.FC<SparklineCardProps> = ({ item }) => {
       return;
     }
     const rect = e.currentTarget.getBoundingClientRect();
-    const relX = (e.clientX - rect.left) / rect.width;
+    const usableW = Math.max(1, rect.width - padX * 2);
+    const relX = (e.clientX - rect.left - padX) / usableW;
     const idx = Math.round(relX * (item.history.length - 1));
     setHoverIdx(Math.max(0, Math.min(item.history.length - 1, idx)));
   };
@@ -122,8 +144,9 @@ const SpotPriceCard: React.FC<SparklineCardProps> = ({ item }) => {
 
       <div className="mt-2.5 pt-2 border-t border-slate-100">
         <svg
+          ref={svgRef}
           viewBox={`0 0 ${width} ${height}`}
-          className="w-full h-10 overflow-visible cursor-crosshair"
+          className="w-full h-10 block overflow-visible cursor-crosshair"
           onMouseMove={handleMouseMove}
           onMouseLeave={() => setHoverIdx(null)}
           role="img"
@@ -144,6 +167,17 @@ const SpotPriceCard: React.FC<SparklineCardProps> = ({ item }) => {
               strokeWidth="2"
               strokeLinecap="round"
               strokeLinejoin="round"
+            />
+          )}
+          {hoverIdx !== null && activeSvgPt && (
+            <line
+              x1={activeSvgPt.x}
+              x2={activeSvgPt.x}
+              y1={0}
+              y2={height}
+              stroke="#94A3B8"
+              strokeWidth="1"
+              strokeDasharray="2 2"
             />
           )}
           {activeSvgPt && (

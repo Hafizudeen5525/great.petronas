@@ -1118,18 +1118,6 @@ export function buildInteractiveHtmlDocument(
       grid.innerHTML = spots.map(function (sp, idx) {
         var up = sp.change >= 0;
         var stroke = up ? '#00A19C' : '#DC2626';
-        var w = 220, h = 40, px = 4, py = 6;
-        var prices = sp.history.map(function (x) { return x.price; });
-        var minP = Math.min.apply(null, prices), maxP = Math.max.apply(null, prices);
-        var span = (maxP - minP) || 1;
-        var pts = sp.history.map(function (x, i) {
-          var sx = sp.history.length === 1 ? w / 2 : px + (i / (sp.history.length - 1)) * (w - px * 2);
-          var sy = py + (1 - (x.price - minP) / span) * (h - py * 2);
-          return { x: sx, y: sy, dateLabel: x.dateLabel, price: x.price };
-        });
-        var ld = pts.map(function (p, i) { return (i ? 'L' : 'M') + ' ' + p.x.toFixed(1) + ' ' + p.y.toFixed(1); }).join(' ');
-        var ad = ld + ' L ' + pts[pts.length - 1].x.toFixed(1) + ' ' + h + ' L ' + pts[0].x.toFixed(1) + ' ' + h + ' Z';
-        var lastPt = pts[pts.length - 1];
         var gid = gradPrefix + '-' + idx;
 
         return '<div class="card spot-card" data-spot-idx="' + idx + '">' +
@@ -1144,11 +1132,12 @@ export function buildInteractiveHtmlDocument(
             '</div>' +
           '</div>' +
           '<div class="spot-spark">' +
-            '<svg viewBox="0 0 ' + w + ' ' + h + '" data-spot-svg="' + idx + '">' +
+            '<svg viewBox="0 0 220 40" data-spot-svg="' + idx + '">' +
               '<defs><linearGradient id="' + gid + '" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="' + stroke + '" stop-opacity="0.18"/><stop offset="100%" stop-color="' + stroke + '" stop-opacity="0.01"/></linearGradient></defs>' +
-              '<path d="' + ad + '" fill="url(#' + gid + ')"/>' +
-              '<path d="' + ld + '" fill="none" stroke="' + stroke + '" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>' +
-              '<circle data-role="sp-dot" cx="' + lastPt.x.toFixed(1) + '" cy="' + lastPt.y.toFixed(1) + '" r="3.5" fill="#FFFFFF" stroke="' + stroke + '" stroke-width="2"/>' +
+              '<path data-role="sp-area" fill="url(#' + gid + ')"/>' +
+              '<path data-role="sp-line" fill="none" stroke="' + stroke + '" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>' +
+              '<line data-role="sp-guide" x1="0" x2="0" y1="0" y2="40" stroke="#94A3B8" stroke-width="1" stroke-dasharray="2 2" style="display:none;"/>' +
+              '<circle data-role="sp-dot" cx="0" cy="0" r="3.5" fill="#FFFFFF" stroke="' + stroke + '" stroke-width="2"/>' +
             '</svg>' +
           '</div>' +
         '</div>';
@@ -1161,28 +1150,62 @@ export function buildInteractiveHtmlDocument(
         var card = svg.closest('.spot-card');
         var priceEl = card.querySelector('[data-role="sp-price"]');
         var dateEl = card.querySelector('[data-role="sp-date"]');
+        var areaEl = svg.querySelector('[data-role="sp-area"]');
+        var lineEl = svg.querySelector('[data-role="sp-line"]');
+        var guideEl = svg.querySelector('[data-role="sp-guide"]');
         var dot = svg.querySelector('[data-role="sp-dot"]');
         var prices = sp.history.map(function (x) { return x.price; });
         var minP = Math.min.apply(null, prices), maxP = Math.max.apply(null, prices), span = (maxP - minP) || 1;
+        var px = 5, py = 6, h = 40;
+        var currentW = 220;
+        var activeIdx = sp.history.length - 1;
 
-        function setIdx(i) {
-          var pt = sp.history[i];
-          var sx = sp.history.length === 1 ? 110 : 4 + (i / (sp.history.length - 1)) * 212;
-          var sy = 6 + (1 - (pt.price - minP) / span) * 28;
+        function redrawSpark() {
+          var rectW = Math.round(svg.getBoundingClientRect().width);
+          currentW = rectW > 40 ? rectW : 220;
+          svg.setAttribute('viewBox', '0 0 ' + currentW + ' ' + h);
+          var innerW = Math.max(1, currentW - px * 2);
+          var pts = sp.history.map(function (x, i) {
+            var sx = sp.history.length === 1 ? currentW / 2 : px + (i / (sp.history.length - 1)) * innerW;
+            var sy = py + (1 - (x.price - minP) / span) * (h - py * 2);
+            return { x: sx, y: sy };
+          });
+          var ld = pts.map(function (p, i) { return (i ? 'L' : 'M') + ' ' + p.x.toFixed(1) + ' ' + p.y.toFixed(1); }).join(' ');
+          var ad = ld + ' L ' + pts[pts.length - 1].x.toFixed(1) + ' ' + h + ' L ' + pts[0].x.toFixed(1) + ' ' + h + ' Z';
+          lineEl.setAttribute('d', ld);
+          areaEl.setAttribute('d', ad);
+          setIdx(activeIdx, false);
+        }
+
+        function setIdx(i, showGuide) {
+          activeIdx = Math.max(0, Math.min(sp.history.length - 1, i));
+          var pt = sp.history[activeIdx];
+          var innerW = Math.max(1, currentW - px * 2);
+          var sx = sp.history.length === 1 ? currentW / 2 : px + (activeIdx / (sp.history.length - 1)) * innerW;
+          var sy = py + (1 - (pt.price - minP) / span) * (h - py * 2);
           priceEl.textContent = fmtSpot(pt.price, sp.decimals);
           dateEl.textContent = pt.dateLabel;
           dot.setAttribute('cx', sx.toFixed(1));
           dot.setAttribute('cy', sy.toFixed(1));
+          if (showGuide) {
+            guideEl.setAttribute('x1', sx.toFixed(1));
+            guideEl.setAttribute('x2', sx.toFixed(1));
+            guideEl.style.display = 'inline';
+          } else {
+            guideEl.style.display = 'none';
+          }
         }
 
+        redrawSpark();
         svg.addEventListener('mousemove', function (e) {
-          if (sp.history.length <= 1) { setIdx(0); return; }
+          if (sp.history.length <= 1) { setIdx(0, true); return; }
           var r = svg.getBoundingClientRect();
-          var rel = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
-          setIdx(Math.round(rel * (sp.history.length - 1)));
+          var usableW = Math.max(1, r.width - px * 2);
+          var rel = Math.max(0, Math.min(1, (e.clientX - r.left - px) / usableW));
+          setIdx(Math.round(rel * (sp.history.length - 1)), true);
         });
         svg.addEventListener('mouseleave', function () {
-          setIdx(sp.history.length - 1);
+          setIdx(sp.history.length - 1, false);
         });
       });
     }
