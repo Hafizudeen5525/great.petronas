@@ -1365,7 +1365,7 @@ export function buildInteractiveHtmlDocument(
           '<div class="gauge-body">' +
             '<div style="flex-shrink:0;">' + renderSpeedometerSvg(currDdGerlUtilPct, currDdGerlStatus, gerlDisplay) + '</div>' +
             '<div class="gauge-stats tabnum">' +
-              '<div class="gauge-stat-row"><span style="color:#64748B;">Current Drawdown</span><strong class="' + (mddMetrics.currentDrawdownAmount < 0 ? 'text-neg' : '') + '">' + esc(fmtCur(mddMetrics.currentDrawdownAmount, true)) + '</strong></div>' +
+              '<div class="gauge-stat-row"><span style="color:#64748B;">Current Drawdown</span><strong class="' + (currDdGerlStatus === 'breach' ? 'text-neg' : '') + '">' + esc(fmtCur(absCurrDd, true)) + '</strong></div>' +
               '<div class="gauge-stat-row"><span style="color:#64748B;">GERL (RM ' + (gerlMyrAmt / 1e9).toFixed(2) + 'B)</span><strong class="text-pos-deep">' + esc(fmtCur(gerlDisplay, true)) + '</strong></div>' +
               '<div class="gauge-stat-row" style="padding-top:8px;border-top:1px solid #F1F5F9;"><span style="color:#64748B;">GERL Headroom</span><strong class="' + (currDdGerlHeadroom < 0 ? 'text-neg' : 'text-pos-deep') + '">' + esc(fmtCur(currDdGerlHeadroom, true)) + '</strong></div>' +
             '</div>' +
@@ -1377,7 +1377,7 @@ export function buildInteractiveHtmlDocument(
           '<div class="gauge-body">' +
             '<div style="flex-shrink:0;">' + renderSpeedometerSvg(mddMetrics.utilizationPct, mddMetrics.healthStatus, mddMetrics.mddLimit) + '</div>' +
             '<div class="gauge-stats tabnum">' +
-              '<div class="gauge-stat-row"><span style="color:#64748B;">Observed MDD</span><strong class="text-neg">' + esc(fmtCur(mddMetrics.maxDrawdownAmount, true)) + '</strong></div>' +
+              '<div class="gauge-stat-row"><span style="color:#64748B;">Observed MDD</span><strong class="' + (mddMetrics.healthStatus === 'breach' ? 'text-neg' : '') + '">' + esc(fmtCur(Math.abs(mddMetrics.maxDrawdownAmount), true)) + '</strong></div>' +
               '<div class="gauge-stat-row"><span style="color:#64748B;">' + esc(state.selectedEntity ? activeLimFullName : 'Aggregated EMR') + '</span><strong>' + esc(fmtCur(mddMetrics.mddLimit, true)) + '</strong></div>' +
               '<div class="gauge-stat-row" style="padding-top:8px;border-top:1px solid #F1F5F9;"><span style="color:#64748B;">Legroom</span><strong class="' + (mddMetrics.remainingLegroom < 0 ? 'text-neg' : 'text-pos-deep') + '">' + esc(fmtCur(mddMetrics.remainingLegroom, true)) + '</strong></div>' +
             '</div>' +

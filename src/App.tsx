@@ -2264,11 +2264,11 @@ export default function App() {
                                     ? ` (EOD ${latestActive.dateLabel} vs peak ${latestActive.runningPeakDateLabel})`
                                     : ''
                                 } (${formatCurrency(
-                                  activeMddMetrics.currentDrawdownAmount,
+                                  Math.abs(activeMddMetrics.currentDrawdownAmount),
                                   true,
                                   currency,
                                   UNIT_FX_RATES
-                                )}, ${activeMddMetrics.currentDrawdownPct.toFixed(2)}%) divided by GERL (MYR ${(
+                                )}, ${Math.abs(activeMddMetrics.currentDrawdownPct).toFixed(2)}%) divided by GERL (MYR ${(
                                   gerlMyr / 1_000_000_000
                                 ).toFixed(2)} Bil = ${formatCurrency(
                                   gerlDisplayLimit,
@@ -2311,13 +2311,13 @@ export default function App() {
                               <span className="text-slate-500">Current Drawdown</span>
                               <span
                                 className={`font-bold ${
-                                  activeMddMetrics.currentDrawdownAmount < 0
+                                  currentDdGerlHealthStatus === 'breach'
                                     ? 'text-red-600'
                                     : 'text-slate-900'
                                 }`}
                               >
                                 {formatCurrency(
-                                  activeMddMetrics.currentDrawdownAmount,
+                                  Math.abs(activeMddMetrics.currentDrawdownAmount),
                                   true,
                                   currency,
                                   UNIT_FX_RATES
@@ -2416,9 +2416,15 @@ export default function App() {
                           <div className="mt-3 pt-3 border-t border-slate-100 space-y-2 text-xs tabular-nums">
                             <div className="flex items-center justify-between gap-2">
                               <span className="text-slate-500">Observed MDD</span>
-                              <span className="font-bold text-red-600">
+                              <span
+                                className={`font-bold ${
+                                  activeMddMetrics.healthStatus === 'breach'
+                                    ? 'text-red-600'
+                                    : 'text-slate-900'
+                                }`}
+                              >
                                 {formatCurrency(
-                                  activeMddMetrics.maxDrawdownAmount,
+                                  Math.abs(activeMddMetrics.maxDrawdownAmount),
                                   true,
                                   currency,
                                   UNIT_FX_RATES

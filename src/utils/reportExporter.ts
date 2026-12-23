@@ -862,7 +862,7 @@ function buildReportSvg(input: DashboardReportInput): string {
     <circle cx="${g0Cx}" cy="${g0Cy}" r="3.5" fill="#FFFFFF" stroke="${h0.hex}" stroke-width="2" />
 
     <text x="${g0Cx}" y="179" text-anchor="middle" font-size="13" font-weight="700" fill="${h0.hex}">${currDdGerlPct.toFixed(1)}% <tspan font-size="9.5" font-weight="500" fill="#64748B">/ ${esc(fmt(gerlTargetDisplay, true))}</tspan></text>
-    <text x="${g0Cx}" y="195" text-anchor="middle" font-size="9" fill="#64748B">Curr DD ${esc(fmt(activeMddMetrics.currentDrawdownAmount, true))} · Headroom <tspan font-weight="700" fill="${currDdGerlHeadroom < 0 ? '#DC2626' : '#007A76'}">${esc(fmt(currDdGerlHeadroom, true))}</tspan></text>
+    <text x="${g0Cx}" y="195" text-anchor="middle" font-size="9" fill="#64748B">Curr DD ${esc(fmt(absCurrDd, true))} · Headroom <tspan font-weight="700" fill="${currDdGerlHeadroom < 0 ? '#DC2626' : '#007A76'}">${esc(fmt(currDdGerlHeadroom, true))}</tspan></text>
   </g>
 
   <!-- Card 5 (Middle Speedometer): MDD Utilization vs Aggregated EMR (x=932, w=236) -->
