@@ -1,0 +1,89 @@
+import 'dotenv/config';
+import express from 'express';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { verifyIncomingAuth } from './server/authVerifier.ts';
+import {
+  DatabricksClientError,
+  fetchDatabricksConsolidatedPnl,
+  getDatabricksStatus,
+} from './server/databricksClient.ts';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+async function startServer() {
+  const app = express();
+  const isProd = process.env.NODE_ENV === 'production';
+  const port = Number(process.env.DATABRICKS_APP_PORT || process.env.PORT) || 3000;
+
+  app.disable('x-powered-by');
+  app.use(express.json({ limit: '1mb' }));
+
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true });
+  });
+
+  app.get('/api/databricks/status', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(getDatabricksStatus());
+  });
+
+  const handleDatabricksSync = async (
+    req: express.Request,
+    res: express.Response
+  ) => {
+    res.setHeader('Cache-Control', 'no-store');
+
+    const auth = await verifyIncomingAuth(req.headers.authorization);
+    if (!auth.allowed) {
+      res.status(auth.statusCode).json({ error: auth.error || 'Unauthorized' });
+      return;
+    }
+
+    try {
+      const payload = await fetchDatabricksConsolidatedPnl();
+      res.json(payload);
+    } catch (err) {
+      if (err instanceof DatabricksClientError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      res.status(500).json({
+        error: 'Unexpected server error while querying Databricks.',
+      });
+    }
+  };
+
+  app.get('/api/databricks/pnl', handleDatabricksSync);
+  app.post('/api/databricks/sync', handleDatabricksSync);
+
+  // Unknown API routes return clean JSON 404 rather than SPA HTML
+  app.all('/api/*', (_req, res) => {
+    res.status(404).json({ error: 'API route not found.' });
+  });
+
+  if (!isProd) {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(__dirname, 'dist');
+    app.use(express.static(distDir));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  }
+
+  app.listen(port, '0.0.0.0', () => {
+    console.log(`Server listening on http://localhost:${port}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Failed to start server:', err instanceof Error ? err.message : err);
+  process.exit(1);
+});

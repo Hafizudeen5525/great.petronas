@@ -114,8 +114,8 @@ export const EntityLedgerTable: React.FC<EntityLedgerTableProps> = ({
       id="ledger-section"
       className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden"
     >
-      <div className="px-6 py-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div className="flex items-center gap-2">
+      <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
           <h2 className="text-sm font-bold text-slate-900">EOD Ledger</h2>
           <span className="text-slate-300" aria-hidden="true">
             ·
@@ -139,12 +139,93 @@ export const EntityLedgerTable: React.FC<EntityLedgerTableProps> = ({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Filter by date, entity, desk, or remarks..."
-            className="w-full pl-9 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:border-[#00A19C] focus:ring-2 focus:ring-[#00A19C]/20"
+            className="w-full pl-9 pr-3 py-2 sm:py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:border-[#00A19C] focus:ring-2 focus:ring-[#00A19C]/20"
           />
         </div>
       </div>
 
-      <div className="overflow-x-auto max-h-[380px]">
+      {/* Mobile Card List (zero horizontal scroll required on phones) */}
+      <div className="sm:hidden max-h-[460px] overflow-y-auto divide-y divide-slate-100">
+        {filteredRows.length === 0 ? (
+          <div className="py-10 px-4 text-center text-xs text-slate-500">
+            No ledger rows match your active filter.
+          </div>
+        ) : (
+          filteredRows.slice(0, 80).map((row) => {
+            const rowUnit: CurrencyCode = row.unit ?? 'USD';
+            const convertedPnl = convertRecordAmountForDate(
+              row.pnlToday,
+              rowUnit,
+              currency,
+              row.dateKey,
+              fxRates,
+              historicalFxRows
+            );
+            const metaParts = [row.company, row.desk, row.strategy, row.physicalPaper].filter(
+              Boolean
+            );
+
+            return (
+              <div key={`m-${row.id}`} className="px-4 py-3 space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="text-xs font-bold text-slate-900 truncate">
+                      {row.entity}
+                    </span>
+                    <span className="text-slate-300" aria-hidden="true">
+                      ·
+                    </span>
+                    <span
+                      className={`text-[11px] font-medium shrink-0 ${
+                        row.status === 'Realized' ? 'text-[#007A76]' : 'text-slate-500'
+                      }`}
+                    >
+                      {row.status}
+                    </span>
+                  </div>
+                  <span className="text-[11px] text-slate-500 tabular-nums shrink-0">
+                    {row.dateLabel}
+                  </span>
+                </div>
+
+                <div className="flex items-baseline justify-between gap-2">
+                  <div className="text-[11px] text-slate-500 truncate min-w-0">
+                    {metaParts.length > 0 ? metaParts.join(' · ') : `Reported in ${rowUnit}`}
+                  </div>
+                  <div className="shrink-0 tabular-nums text-right">
+                    <span
+                      className={`text-sm font-bold ${
+                        convertedPnl < 0 ? 'text-red-600' : 'text-slate-900'
+                      }`}
+                    >
+                      {formatCurrency(convertedPnl, true, currency, UNIT_FX_RATES)}
+                    </span>
+                    {rowUnit !== currency && (
+                      <span className="ml-1 text-[10px] font-semibold text-slate-400">
+                        {rowUnit}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {row.remarks && (
+                  <p className="text-[11.5px] text-slate-600 leading-snug line-clamp-2">
+                    {row.remarks}
+                  </p>
+                )}
+              </div>
+            );
+          })
+        )}
+        {filteredRows.length > 80 && (
+          <div className="px-4 py-2.5 text-center text-[11px] text-slate-500 bg-slate-50">
+            Showing first 80 of {filteredRows.length} rows — use search above to narrow results.
+          </div>
+        )}
+      </div>
+
+      {/* Tablet & Desktop Full Sortable Table */}
+      <div className="hidden sm:block overflow-x-auto max-h-[380px] custom-scrollbar">
         <table className="w-full text-left border-collapse">
           <thead className="sticky top-0 bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600 z-10">
             <tr>

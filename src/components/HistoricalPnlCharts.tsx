@@ -366,10 +366,11 @@ export const HistoricalPnlCharts: React.FC<HistoricalPnlChartsProps> = ({
     };
   }, [series, mddLimit, plotWidth, presPlotHeight, currency]);
 
-  const handlePointerMove = (e: React.MouseEvent<HTMLDivElement>) => {
+  const updateHoverFromClientX = (clientX: number) => {
     if (!containerRef.current || series.length === 0) return;
     const rect = containerRef.current.getBoundingClientRect();
-    const relX = ((e.clientX - rect.left) / rect.width) * CHART_WIDTH;
+    if (rect.width === 0) return;
+    const relX = ((clientX - rect.left) / rect.width) * CHART_WIDTH;
     const clampedX = Math.max(PAD_LEFT, Math.min(CHART_WIDTH - PAD_RIGHT, relX));
 
     if (series.length === 1) {
@@ -380,6 +381,15 @@ export const HistoricalPnlCharts: React.FC<HistoricalPnlChartsProps> = ({
     const ratio = (clampedX - PAD_LEFT) / plotWidth;
     const idx = Math.round(ratio * (series.length - 1));
     setHoverIndex(Math.max(0, Math.min(series.length - 1, idx)));
+  };
+
+  const handlePointerMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    updateHoverFromClientX(e.clientX);
+  };
+
+  const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    const touch = e.touches[0];
+    if (touch) updateHoverFromClientX(touch.clientX);
   };
 
   const activePresPoint =
@@ -404,7 +414,7 @@ export const HistoricalPnlCharts: React.FC<HistoricalPnlChartsProps> = ({
     chartView === 'preservation' ? activePresPoint : activeSplitPoint;
 
   return (
-    <section className="bg-white border border-slate-200 rounded-2xl shadow-sm p-5 lg:p-6">
+    <section className="bg-white border border-slate-200 rounded-2xl shadow-sm p-3.5 sm:p-5 lg:p-6">
       {/* Compact Header & Controls */}
       <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 pb-4 border-b border-slate-100">
         <div>
@@ -449,10 +459,10 @@ export const HistoricalPnlCharts: React.FC<HistoricalPnlChartsProps> = ({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 max-w-full">
           {/* Chart View Mode Toggle */}
           <div
-            className="inline-flex items-center p-1 bg-slate-100 rounded-xl border border-slate-200/70"
+            className="inline-flex items-center p-1 bg-slate-100 rounded-xl border border-slate-200/70 max-w-full overflow-x-auto no-scrollbar"
             role="group"
             aria-label="Chart View Mode"
           >
@@ -544,35 +554,42 @@ export const HistoricalPnlCharts: React.FC<HistoricalPnlChartsProps> = ({
           No historical EOD points available.
         </div>
       ) : (
-        <div
-          ref={containerRef}
-          onMouseMove={handlePointerMove}
-          onMouseLeave={() => setHoverIndex(null)}
-          className="relative mt-4 select-none cursor-crosshair"
-        >
-          {/* Floating Hover Tooltip */}
-          <AnimatePresence>
-            {activeHoverData && (
-              <motion.div
-                key="chart-tooltip"
-                initial={{ opacity: 0, y: 4 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.12 }}
-                style={{
-                  left:
-                    activeHoverData.x > CHART_WIDTH * 0.62
-                      ? undefined
-                      : `${(activeHoverData.x / CHART_WIDTH) * 100}%`,
-                  right:
-                    activeHoverData.x > CHART_WIDTH * 0.62
-                      ? `${((CHART_WIDTH - activeHoverData.x) / CHART_WIDTH) * 100}%`
-                      : undefined,
-                }}
-                className={`pointer-events-none absolute top-2 z-20 w-76 bg-slate-900 text-white rounded-xl p-3.5 shadow-xl border border-slate-700 ${
-                  activeHoverData.x > CHART_WIDTH * 0.62 ? 'mr-3' : 'ml-3'
-                }`}
-              >
+        <div className="mt-4">
+          <p className="sm:hidden text-[11px] text-slate-400 mb-1.5">
+            Swipe chart horizontally · tap any point to inspect
+          </p>
+          <div className="overflow-x-auto custom-scrollbar -mx-1 px-1 pb-1">
+            <div
+              ref={containerRef}
+              onMouseMove={handlePointerMove}
+              onTouchStart={handleTouchMove}
+              onTouchMove={handleTouchMove}
+              onMouseLeave={() => setHoverIndex(null)}
+              className="relative min-w-[600px] sm:min-w-0 select-none cursor-crosshair"
+            >
+              {/* Floating Hover Tooltip (tablet & desktop only) */}
+              <AnimatePresence>
+                {activeHoverData && (
+                  <motion.div
+                    key="chart-tooltip"
+                    initial={{ opacity: 0, y: 4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0 }}
+                    transition={{ duration: 0.12 }}
+                    style={{
+                      left:
+                        activeHoverData.x > CHART_WIDTH * 0.62
+                          ? undefined
+                          : `${(activeHoverData.x / CHART_WIDTH) * 100}%`,
+                      right:
+                        activeHoverData.x > CHART_WIDTH * 0.62
+                          ? `${((CHART_WIDTH - activeHoverData.x) / CHART_WIDTH) * 100}%`
+                          : undefined,
+                    }}
+                    className={`hidden sm:block pointer-events-none absolute top-2 z-20 w-72 bg-slate-900 text-white rounded-xl p-3.5 shadow-xl border border-slate-700 ${
+                      activeHoverData.x > CHART_WIDTH * 0.62 ? 'mr-3' : 'ml-3'
+                    }`}
+                  >
                 <div className="flex items-center justify-between border-b border-slate-800 pb-2 mb-2">
                   <span className="text-xs font-bold text-[#2EC4B6]">
                     EOD {activeHoverData.data.dateLabel}
@@ -1217,6 +1234,64 @@ export const HistoricalPnlCharts: React.FC<HistoricalPnlChartsProps> = ({
                 )}
               </svg>
             </>
+          )}
+            </div>
+          </div>
+
+          {/* Mobile Docked Inspection Bar (replaces floating tooltip on phones) */}
+          {activeHoverData && (
+            <div className="sm:hidden mt-3 bg-slate-900 text-white rounded-xl p-3 text-xs tabular-nums space-y-1.5">
+              <div className="flex items-center justify-between border-b border-slate-800 pb-1.5">
+                <span className="font-bold text-[#2EC4B6]">
+                  EOD {activeHoverData.data.dateLabel}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setHoverIndex(null)}
+                  className="text-[11px] text-slate-400 hover:text-white cursor-pointer"
+                >
+                  Clear
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-x-3 gap-y-1">
+                <div className="flex justify-between gap-1">
+                  <span className="text-slate-400">P&amp;L</span>
+                  <span className="font-semibold">
+                    {formatCurrency(activeHoverData.data.value, true, currency, UNIT_FX_RATES)}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-1">
+                  <span className="text-slate-400">DoD</span>
+                  <span
+                    className={`font-semibold ${
+                      activeHoverData.data.dailyChange >= 0
+                        ? 'text-[#2EC4B6]'
+                        : 'text-red-400'
+                    }`}
+                  >
+                    {formatSignedCurrency(activeHoverData.data.dailyChange, true, currency, UNIT_FX_RATES)}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-1">
+                  <span className="text-slate-400">Drawdown</span>
+                  <span className="font-semibold text-red-300">
+                    {formatCurrency(Math.abs(activeHoverData.data.drawdownAmount), true, currency, UNIT_FX_RATES)}
+                  </span>
+                </div>
+                {chartView === 'preservation' && activePresPoint && (
+                  <div className="flex justify-between gap-1">
+                    <span className="text-slate-400">Buffer</span>
+                    <span
+                      className={`font-semibold ${
+                        activePresPoint.isBreached ? 'text-red-400' : 'text-[#2EC4B6]'
+                      }`}
+                    >
+                      {formatCurrency(activePresPoint.buffer, true, currency, UNIT_FX_RATES)}
+                    </span>
+                  </div>
+                )}
+              </div>
+            </div>
           )}
         </div>
       )}

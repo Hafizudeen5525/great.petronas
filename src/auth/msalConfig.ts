@@ -179,3 +179,28 @@ export async function acquireApiAccessToken(
     return null;
   }
 }
+
+/**
+ * Acquires the active user's short-lived Entra ID token (aud === clientId)
+ * for verifying sign-in on our server-side /api/* routes.
+ */
+export async function acquireIdToken(): Promise<string | null> {
+  if (!isEntraConfigured) return null;
+  const instance = await initializeMsal();
+  if (!instance) return null;
+
+  const account =
+    instance.getActiveAccount() ?? instance.getAllAccounts()[0] ?? null;
+  if (!account) return null;
+
+  try {
+    const result = await instance.acquireTokenSilent({
+      scopes: loginScopes,
+      account,
+    });
+    return result.idToken || null;
+  } catch {
+    return null;
+  }
+}
+

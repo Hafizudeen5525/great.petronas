@@ -1,0 +1,21 @@
+import { getDatabricksStatus } from '../../server/databricksClient.ts';
+
+interface ServerlessReq {
+  method?: string;
+}
+
+interface ServerlessRes {
+  setHeader: (name: string, value: string) => void;
+  status: (code: number) => ServerlessRes;
+  json: (body: unknown) => void;
+}
+
+export default function handler(req: ServerlessReq, res: ServerlessRes) {
+  res.setHeader('Cache-Control', 'no-store');
+  if (req.method !== 'GET') {
+    res.setHeader('Allow', 'GET');
+    res.status(405).json({ error: 'Method not allowed.' });
+    return;
+  }
+  res.status(200).json(getDatabricksStatus());
+}

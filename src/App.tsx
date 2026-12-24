@@ -380,6 +380,8 @@ export default function App() {
   useEffect(() => {
     if (!isDownloadMenuOpen) return;
     const handleClickOutside = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('[data-download-menu="true"]')) return;
       if (
         downloadMenuRef.current &&
         !downloadMenuRef.current.contains(event.target as Node)
@@ -1149,6 +1151,22 @@ export default function App() {
     }
   };
 
+  const handleDatabricksSynced = (payload: {
+    records: PnlRecord[];
+    warnings: string[];
+    syncedAt: string;
+    rowCount: number;
+  }) => {
+    setParseWarnings(payload.warnings);
+    setParseError(null);
+    if (payload.records.length > 0) {
+      setRecords(payload.records);
+      setIsSampleData(false);
+      setFileName('Databricks SQL Sync');
+      setSelectedEntity(null);
+    }
+  };
+
   const handleUploadPllMasterWorkbook = async (file: File) => {
     try {
       const buffer = await file.arrayBuffer();
@@ -1573,49 +1591,51 @@ export default function App() {
         </AnimatePresence>
 
         <main className="flex-1 flex flex-col min-w-0 overflow-hidden">
-          <header className="h-16 bg-white border-b border-slate-200 flex justify-between items-center px-4 lg:px-6 flex-shrink-0 z-10">
-            <div className="flex items-center gap-3 min-w-0">
+          <header className="h-14 lg:h-16 bg-white/95 backdrop-blur-sm border-b border-slate-200 flex justify-between items-center gap-2 px-3 sm:px-4 lg:px-6 flex-shrink-0 z-20">
+            <div className="flex items-center gap-2 sm:gap-3 min-w-0">
               <button
                 type="button"
                 onClick={() => setIsMobileMenuOpen(true)}
-                className="lg:hidden p-2 -ml-2 text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer"
+                className="lg:hidden min-h-[40px] min-w-[40px] flex items-center justify-center -ml-1.5 text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer shrink-0"
                 aria-label="Open navigation"
               >
                 <Menu className="w-5 h-5" />
               </button>
 
               <div className="flex items-center gap-2 min-w-0">
-                <h1 className="text-base lg:text-lg font-bold text-slate-900 truncate">
+                <h1 className="text-sm sm:text-base lg:text-lg font-bold text-slate-900 truncate">
                   {activeTab === 'dashboard'
                     ? 'P&L & Risk Dashboard'
                     : activeTab === 'pll-deep-dive'
                       ? 'PLL Deep Dive'
                       : 'Data Input'}
                 </h1>
-                <span className="hidden sm:inline text-slate-300" aria-hidden="true">
+                <span className="hidden md:inline text-slate-300" aria-hidden="true">
                   ·
                 </span>
-                <span className="hidden sm:inline text-xs font-medium text-slate-500 truncate">
+                <span className="hidden md:inline text-xs font-medium text-slate-500 truncate">
                   {activeTab === 'pll-deep-dive'
                     ? `${pllRecords.length} strategies · ${pllSheetName}`
                     : `${scopeTitle}${latestConsolidated ? ` · EOD ${latestConsolidated.dateLabel}` : ''}`}
                 </span>
-                <InfoTip
-                  text={
-                    activeTab === 'pll-deep-dive'
-                      ? 'Strategy, portfolio, index exposure, and risk drill-down from Combined Master Sheet (58 columns A–BF).'
-                      : 'Group Risk Exposure Analysis for Trading (GREAT) for PETRONAS Trading.'
-                  }
-                />
+                <span className="hidden sm:inline-flex">
+                  <InfoTip
+                    text={
+                      activeTab === 'pll-deep-dive'
+                        ? 'Strategy, portfolio, index exposure, and risk drill-down from Combined Master Sheet (58 columns A–BF).'
+                        : 'Group Risk Exposure Analysis for Trading (GREAT) for PETRONAS Trading.'
+                    }
+                  />
+                </span>
               </div>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
               {activeTab === 'dashboard' && selectedEntity && (
                 <button
                   type="button"
                   onClick={() => setSelectedEntity(null)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#007A76] bg-[#E6F6F5] hover:bg-[#d2efed] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="hidden lg:inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#007A76] bg-[#E6F6F5] hover:bg-[#d2efed] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   Group View
@@ -1624,7 +1644,7 @@ export default function App() {
 
               {activeTab !== 'pll-deep-dive' && (
                 <div
-                  className="inline-flex items-center p-0.5 bg-slate-100 rounded-lg border border-slate-200/80"
+                  className="hidden sm:inline-flex items-center p-0.5 bg-slate-100 rounded-lg border border-slate-200/80"
                   role="group"
                   aria-label="Display Currency"
                 >
@@ -1646,7 +1666,7 @@ export default function App() {
               )}
 
               {activeTab === 'dashboard' && (
-                <div className="relative hidden sm:block" ref={downloadMenuRef}>
+                <div className="relative hidden lg:block" ref={downloadMenuRef} data-download-menu="true">
                   <button
                     type="button"
                     onClick={() => setIsDownloadMenuOpen((prev) => !prev)}
@@ -1711,7 +1731,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setIsEditingLimitsInline((prev) => !prev)}
-                  className={`hidden md:inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`hidden lg:inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     isEditingLimitsInline
                       ? 'bg-slate-900 text-white border-slate-900'
                       : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
@@ -1727,24 +1747,26 @@ export default function App() {
                 onClick={() =>
                   setActiveTab(activeTab === 'data-input' ? 'dashboard' : 'data-input')
                 }
-                className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-white bg-[#00A19C] hover:bg-[#007A76] rounded-lg shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center justify-center gap-1.5 sm:gap-2 min-h-[38px] px-3 sm:px-3.5 py-1.5 sm:py-2 text-xs font-semibold text-white bg-[#00A19C] hover:bg-[#007A76] rounded-lg shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 {activeTab === 'data-input' ? (
                   <>
                     <LayoutDashboard className="w-3.5 h-3.5" />
-                    Dashboard
+                    <span className="hidden sm:inline">Dashboard</span>
+                    <span className="sm:hidden">Home</span>
                   </>
                 ) : (
                   <>
                     <Upload className="w-3.5 h-3.5" />
-                    Import Excel
+                    <span className="hidden sm:inline">Import Excel</span>
+                    <span className="sm:hidden">Import</span>
                   </>
                 )}
               </button>
             </div>
           </header>
 
-          <div className="flex-1 overflow-y-auto p-4 lg:p-6 custom-scrollbar">
+          <div className="flex-1 overflow-y-auto p-3 sm:p-4 lg:p-6 pb-24 md:pb-6 custom-scrollbar">
             <AnimatePresence mode="wait">
               {activeTab === 'data-input' ? (
                 <motion.div
@@ -1809,6 +1831,7 @@ export default function App() {
                     onResetToSample={handleResetToSample}
                     onNavigateDashboard={() => setActiveTab('dashboard')}
                     requestedSection={dataInputTarget}
+                    onDatabricksSynced={handleDatabricksSynced}
                   />
                 </motion.div>
               ) : activeTab === 'pll-deep-dive' ? (
@@ -1837,8 +1860,126 @@ export default function App() {
                   animate={{ opacity: 1, x: 0 }}
                   exit={{ opacity: 0, x: 12 }}
                   transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-                  className="space-y-5"
+                  className="space-y-4 sm:space-y-5"
                 >
+                  {/* Mobile / Tablet Quick Action Strip (hidden on lg+ desktop where header has full controls) */}
+                  <div className="lg:hidden space-y-2.5">
+                    <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
+                      <span className="truncate font-medium">
+                        {scopeTitle}
+                        {latestConsolidated ? ` · EOD ${latestConsolidated.dateLabel}` : ''}
+                      </span>
+                      {selectedEntity && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedEntity(null)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-[#007A76] bg-[#E6F6F5] rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          Group View
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      {/* Mobile currency switcher (sm+ shows in header) */}
+                      <div
+                        className="sm:hidden inline-flex items-center p-0.5 bg-white rounded-lg border border-slate-200 shadow-2xs"
+                        role="group"
+                        aria-label="Mobile Display Currency"
+                      >
+                        {(['USD', 'MYR', 'CAD'] as CurrencyCode[]).map((code) => (
+                          <button
+                            key={code}
+                            type="button"
+                            onClick={() => setCurrency(code)}
+                            className={`min-h-[36px] px-3 text-xs font-semibold rounded-md transition-all whitespace-nowrap cursor-pointer ${
+                              currency === code
+                                ? 'bg-slate-900 text-white shadow-xs'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            {code}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="flex items-center gap-2 ml-auto sm:ml-0 w-auto">
+                        <button
+                          type="button"
+                          onClick={() => setIsEditingLimitsInline((prev) => !prev)}
+                          className={`inline-flex items-center gap-1.5 min-h-[38px] px-3 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                            isEditingLimitsInline
+                              ? 'bg-slate-900 text-white border-slate-900'
+                              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                          }`}
+                        >
+                          <SlidersHorizontal className="w-3.5 h-3.5" />
+                          <span>EMR &amp; GERL</span>
+                        </button>
+
+                        <div className="relative" data-download-menu="true">
+                          <button
+                            type="button"
+                            onClick={() => setIsDownloadMenuOpen((prev) => !prev)}
+                            disabled={isExportingReport}
+                            aria-expanded={isDownloadMenuOpen}
+                            aria-haspopup="menu"
+                            className="inline-flex items-center gap-1.5 min-h-[38px] px-3 text-xs font-semibold rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                          >
+                            <FileDown className="w-3.5 h-3.5 text-[#00A19C]" />
+                            <span>{isExportingReport ? 'Exporting...' : 'Export'}</span>
+                            <ChevronDown
+                              className={`w-3.5 h-3.5 text-slate-400 transition-transform ${
+                                isDownloadMenuOpen ? 'rotate-180' : ''
+                              }`}
+                            />
+                          </button>
+
+                          {isDownloadMenuOpen && (
+                            <div
+                              role="menu"
+                              className="absolute right-0 mt-1.5 w-60 bg-white border border-slate-200 rounded-xl shadow-lg py-1.5 z-30"
+                            >
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={handleDownloadReport}
+                                className="w-full px-3.5 py-2.5 text-left flex items-start gap-2.5 hover:bg-slate-50 transition-colors cursor-pointer"
+                              >
+                                <FileText className="w-4 h-4 text-[#00A19C] mt-0.5 shrink-0" />
+                                <div>
+                                  <div className="text-xs font-semibold text-slate-800">
+                                    Single-Page PDF
+                                  </div>
+                                  <div className="text-[11px] text-slate-500">
+                                    Executive summary report
+                                  </div>
+                                </div>
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={handleDownloadInteractiveHtml}
+                                className="w-full px-3.5 py-2.5 text-left flex items-start gap-2.5 hover:bg-slate-50 transition-colors cursor-pointer"
+                              >
+                                <Globe className="w-4 h-4 text-[#00A19C] mt-0.5 shrink-0" />
+                                <div>
+                                  <div className="text-xs font-semibold text-slate-800">
+                                    Interactive HTML (Offline)
+                                  </div>
+                                  <div className="text-[11px] text-slate-500">
+                                    Works offline with full filters &amp; hover
+                                  </div>
+                                </div>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
                   <AnimatePresence>
                     {isEditingLimitsInline && (
                       <motion.section
@@ -1846,7 +1987,7 @@ export default function App() {
                         animate={{ opacity: 1, y: 0 }}
                         exit={{ opacity: 0, y: -8 }}
                         transition={{ duration: 0.16 }}
-                        className="bg-white border border-slate-200 rounded-2xl shadow-sm p-5"
+                        className="bg-white border border-slate-200 rounded-2xl shadow-sm p-4 sm:p-5"
                       >
                         <div className="flex flex-wrap items-center justify-between gap-3 pb-3 mb-4 border-b border-slate-100">
                           <div className="flex items-center gap-2">
@@ -2012,9 +2153,9 @@ export default function App() {
                   </AnimatePresence>
 
                   {/* 1. Top 3-Card KPI Strip */}
-                  <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <section className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 sm:gap-4">
                     {/* Card 1: Consolidated / Selected Entity P&L */}
-                    <div className="bg-white border border-slate-200 rounded-2xl shadow-sm p-5 flex flex-col justify-between">
+                    <div className="sm:col-span-2 md:col-span-1 bg-white border border-slate-200 rounded-2xl shadow-sm p-4 sm:p-5 flex flex-col justify-between">
                       <AnimatePresence mode="wait">
                         <motion.div
                           key={`kpi-pnl-${selectedEntity ?? 'GROUP'}`}
@@ -2236,10 +2377,10 @@ export default function App() {
                   {/* 1a-ii. Triple Risk Speedometers: Current Drawdown vs GERL, MDD Utilization vs Aggregated EMR, & Aggregated EMR vs GERL */}
                   <section
                     aria-label="Risk Limit Speedometers"
-                    className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-stretch"
+                    className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 items-stretch"
                   >
                     {/* Speedometer 1 (Leftmost): Current Drawdown vs GERL */}
-                    <div className="bg-white border border-slate-200 rounded-2xl shadow-sm px-5 py-4 flex flex-col">
+                    <div className="bg-white border border-slate-200 rounded-2xl shadow-sm px-4 sm:px-5 py-4 flex flex-col">
                       <AnimatePresence mode="wait">
                         <motion.div
                           key={`gauge-currdd-gerl-${selectedEntity ?? 'GROUP'}`}
@@ -2467,7 +2608,7 @@ export default function App() {
                     </div>
 
                     {/* Speedometer 3 (Rightmost): Aggregated EMR / Entity Limit vs GERL */}
-                    <div className="bg-white border border-slate-200 rounded-2xl shadow-sm px-5 py-4 flex flex-col">
+                    <div className="md:col-span-2 lg:col-span-1 bg-white border border-slate-200 rounded-2xl shadow-sm px-4 sm:px-5 py-4 flex flex-col">
                       <AnimatePresence mode="wait">
                         <motion.div
                           key={`gauge-gerl-${selectedEntity ?? 'GROUP'}`}
@@ -2589,9 +2730,9 @@ export default function App() {
                           animate={{ opacity: 1, y: 0 }}
                           exit={{ opacity: 0, y: -6 }}
                           transition={{ duration: 0.18 }}
-                          className="flex items-start sm:items-center gap-3.5"
+                          className="flex items-start gap-2.5 sm:gap-3.5"
                         >
-                          <div className="w-9 h-9 rounded-xl bg-[#E6F6F5] text-[#007A76] flex items-center justify-center shrink-0">
+                          <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-[#E6F6F5] text-[#007A76] flex items-center justify-center shrink-0">
                             <MessageSquareText className="w-4 h-4" />
                           </div>
 
@@ -2753,7 +2894,7 @@ export default function App() {
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-3 xl:grid-cols-6 gap-2.5 sm:gap-4">
                       {entitySummaries.map((item) => {
                         const isSelected = selectedEntity === item.entity;
                         const isDimmed = selectedEntity !== null && !isSelected;
@@ -2790,7 +2931,7 @@ export default function App() {
                             whileHover={{ y: -2 }}
                             whileTap={{ scale: 0.99 }}
                             transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-                            className={`text-left rounded-2xl p-4 border transition-all cursor-pointer ${
+                            className={`text-left rounded-2xl p-3 sm:p-4 border transition-all cursor-pointer ${
                               isSelected
                                 ? 'bg-slate-900 text-white border-[#00A19C] shadow-md ring-2 ring-[#00A19C]/35'
                                 : isDimmed
@@ -2798,16 +2939,16 @@ export default function App() {
                                   : 'bg-white text-slate-900 border-slate-200 hover:border-[#00A19C] shadow-sm'
                             }`}
                           >
-                            <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center justify-between gap-1.5 sm:gap-2">
                               <span
-                                className={`text-sm font-bold tracking-tight truncate ${
+                                className={`text-xs sm:text-sm font-bold tracking-tight truncate ${
                                   isSelected ? 'text-[#2EC4B6]' : 'text-slate-900'
                                 }`}
                               >
                                 {item.entity}
                               </span>
                               <span
-                                className={`text-[11px] tabular-nums flex items-center gap-0.5 shrink-0 ${
+                                className={`text-[10.5px] sm:text-[11px] tabular-nums flex items-center gap-0.5 shrink-0 ${
                                   isSelected ? 'text-slate-300' : 'text-slate-500'
                                 }`}
                               >
@@ -2816,11 +2957,11 @@ export default function App() {
                               </span>
                             </div>
 
-                            <p className="mt-2 text-lg font-bold tabular-nums tracking-tight">
+                            <p className="mt-1.5 sm:mt-2 text-base sm:text-lg font-bold tabular-nums tracking-tight">
                               {formatCurrency(item.latestPnl, true, currency, UNIT_FX_RATES)}
                             </p>
 
-                            <div className="mt-1 flex items-center gap-1 text-xs tabular-nums whitespace-nowrap">
+                            <div className="mt-1 flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[11px] sm:text-xs tabular-nums">
                               <span
                                 className={`inline-flex items-center gap-1 font-semibold ${
                                   isPositive
@@ -2981,6 +3122,48 @@ export default function App() {
               )}
             </AnimatePresence>
           </div>
+
+          {/* Mobile Thumb-Friendly Bottom Navigation Bar */}
+          <nav
+            aria-label="Mobile Navigation"
+            className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 pb-safe"
+          >
+            <div className="grid grid-cols-3 h-15">
+              {(
+                [
+                  { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+                  { id: 'pll-deep-dive', label: 'PLL', icon: Ship },
+                  { id: 'data-input', label: 'Data Input', icon: FileSpreadsheet },
+                ] as const
+              ).map(({ id, label, icon: Icon }) => {
+                const isActive = activeTab === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => {
+                      setActiveTab(id);
+                      setIsMobileMenuOpen(false);
+                    }}
+                    className={`flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
+                      isActive
+                        ? 'text-[#007A76]'
+                        : 'text-slate-500 hover:text-slate-800'
+                    }`}
+                  >
+                    <Icon className="w-5 h-5" />
+                    <span
+                      className={`text-[10.5px] tracking-tight ${
+                        isActive ? 'font-bold' : 'font-medium'
+                      }`}
+                    >
+                      {label}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </nav>
         </main>
       </div>
     </MotionConfig>

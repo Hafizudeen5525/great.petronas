@@ -1,0 +1,17 @@
+# Databricks Apps runtime configuration (safe for public GitHub — zero secrets stored here)
+command:
+  - "node"
+  - "server.js"
+
+env:
+  - name: NODE_ENV
+    value: "production"
+  # Configure the variables below via Databricks Apps UI / Secrets (never commit real values):
+  # - name: DATABRICKS_HOST
+  #   value: "<your-workspace>.cloud.databricks.com"
+  # - name: DATABRICKS_HTTP_PATH
+  #   value: "/sql/1.0/warehouses/<warehouse-id>"
+  # - name: DATABRICKS_TABLE
+  #   value: "<catalog>.<schema>.<table>"
+  # - name: DATABRICKS_TOKEN
+  #   valueFrom: "databricks-token-secret"

@@ -43,6 +43,7 @@ import {
   normalizeCurrencyUnit,
 } from '../utils/pnlCalculations';
 import { InfoTip } from './InfoTip';
+import { DatabricksSyncCard } from './DatabricksSyncCard';
 
 type DataWorkspaceTab = 'import' | 'pnl' | 'market' | 'limits';
 type MarketSubTab = 'prices' | 'fx';
@@ -155,6 +156,12 @@ interface DataInputViewProps {
     subTab?: MarketSubTab;
     ts: number;
   } | null;
+  onDatabricksSynced?: (payload: {
+    records: PnlRecord[];
+    warnings: string[];
+    syncedAt: string;
+    rowCount: number;
+  }) => void;
 }
 
 /**
@@ -392,6 +399,7 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
   onResetToSample,
   onNavigateDashboard,
   requestedSection,
+  onDatabricksSynced,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const manualPnlDateRef = useRef<HTMLInputElement>(null);
@@ -1186,9 +1194,13 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
         </div>
       </div>
 
-      {/* TAB 1: IMPORT EXCEL */}
+      {/* TAB 1: IMPORT EXCEL & DATABRICKS */}
       {activeWorkspaceTab === 'import' && (
-        <section className="bg-white border border-slate-200 rounded-2xl shadow-sm p-6 space-y-5">
+        <div className="space-y-4 sm:space-y-5">
+          {onDatabricksSynced && (
+            <DatabricksSyncCard onSynced={onDatabricksSynced} />
+          )}
+          <section className="bg-white border border-slate-200 rounded-2xl shadow-sm p-4 sm:p-6 space-y-4 sm:space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
               <div className="flex items-center gap-2">
@@ -1418,6 +1430,7 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
             )}
           </div>
         </section>
+        </div>
       )}
 
       {/* TAB 2: P&L ENTRIES (UNIFIED EXCEL-PASTEABLE GRID) */}
@@ -1429,7 +1442,7 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
         return (
           <section
             id="manual-pnl-entry-section"
-            className="bg-white border border-slate-200 rounded-2xl shadow-sm p-6 space-y-5"
+            className="bg-white border border-slate-200 rounded-2xl shadow-sm p-4 sm:p-6 space-y-4 sm:space-y-5"
           >
             {/* Section Header */}
             <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pb-4 border-b border-slate-100">
@@ -2020,7 +2033,7 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
       {activeWorkspaceTab === 'market' && (
         <section
           id="spot-price-input-section"
-          className="bg-white border border-slate-200 rounded-2xl shadow-sm p-6 space-y-5"
+          className="bg-white border border-slate-200 rounded-2xl shadow-sm p-4 sm:p-6 space-y-4 sm:space-y-5"
         >
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-4 border-b border-slate-100">
             <div className="inline-flex items-center p-1 bg-slate-100 rounded-xl border border-slate-200/70 self-start">
@@ -2438,7 +2451,7 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
 
       {/* TAB 4: RISK LIMITS (EMR & GERL) */}
       {activeWorkspaceTab === 'limits' && (
-        <section className="bg-white border border-slate-200 rounded-2xl shadow-sm p-6 space-y-5">
+        <section className="bg-white border border-slate-200 rounded-2xl shadow-sm p-4 sm:p-6 space-y-4 sm:space-y-5">
           <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pb-4 border-b border-slate-100">
             <div>
               <div className="flex items-center gap-2">

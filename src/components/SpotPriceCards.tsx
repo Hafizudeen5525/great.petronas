@@ -86,42 +86,51 @@ const SpotPriceCard: React.FC<SparklineCardProps> = ({ item }) => {
       ? points[hoverIdx]
       : points[points.length - 1];
 
-  const handleMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
+  const handlePointerX = (clientX: number, target: SVGSVGElement) => {
     if (item.history.length <= 1) {
       setHoverIdx(0);
       return;
     }
-    const rect = e.currentTarget.getBoundingClientRect();
+    const rect = target.getBoundingClientRect();
     const usableW = Math.max(1, rect.width - padX * 2);
-    const relX = (e.clientX - rect.left - padX) / usableW;
+    const relX = (clientX - rect.left - padX) / usableW;
     const idx = Math.round(relX * (item.history.length - 1));
     setHoverIdx(Math.max(0, Math.min(item.history.length - 1, idx)));
+  };
+
+  const handleMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
+    handlePointerX(e.clientX, e.currentTarget);
+  };
+
+  const handleTouchMove = (e: React.TouchEvent<SVGSVGElement>) => {
+    const touch = e.touches[0];
+    if (touch) handlePointerX(touch.clientX, e.currentTarget);
   };
 
   const gradId = `sp-grad-${item.key.replace(/[^a-zA-Z0-9]/g, '')}`;
 
   return (
-    <div className="bg-white border border-slate-200 rounded-2xl shadow-sm p-4 flex flex-col justify-between hover:border-[#00A19C]/70 transition-colors">
+    <div className="bg-white border border-slate-200 rounded-2xl shadow-sm p-3 sm:p-4 flex flex-col justify-between hover:border-[#00A19C]/70 transition-colors">
       <div>
-        <div className="flex items-start justify-between gap-2">
+        <div className="flex items-start justify-between gap-1.5 sm:gap-2">
           <div className="min-w-0">
-            <h3 className="text-xs font-bold text-slate-800 truncate" title={item.label}>
+            <h3 className="text-[11.5px] sm:text-xs font-bold text-slate-800 truncate" title={item.label}>
               {item.label}
             </h3>
-            <span className="text-[11px] text-slate-400">{item.unit}</span>
+            <span className="text-[10.5px] sm:text-[11px] text-slate-400">{item.unit}</span>
           </div>
-          <span className="text-[11px] text-slate-400 tabular-nums shrink-0">
+          <span className="text-[10px] sm:text-[11px] text-slate-400 tabular-nums shrink-0">
             {activePoint?.dateLabel ?? item.latestDateLabel}
           </span>
         </div>
 
-        <div className="mt-2 tabular-nums">
-          <span className="text-2xl font-bold text-slate-900 tracking-tight">
+        <div className="mt-1.5 sm:mt-2 tabular-nums">
+          <span className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
             {formatSpotPrice(activePoint?.price ?? item.latestPrice, item.decimals)}
           </span>
         </div>
 
-        <div className="mt-1 flex items-center gap-1.5 text-xs tabular-nums">
+        <div className="mt-1 flex flex-wrap items-center gap-1 text-[11px] sm:text-xs tabular-nums">
           {item.previousPrice !== null ? (
             <span
               className={`inline-flex items-center gap-1 font-semibold ${
@@ -146,9 +155,12 @@ const SpotPriceCard: React.FC<SparklineCardProps> = ({ item }) => {
         <svg
           ref={svgRef}
           viewBox={`0 0 ${width} ${height}`}
-          className="w-full h-10 block overflow-visible cursor-crosshair"
+          className="w-full h-10 block overflow-visible cursor-crosshair touch-pan-y"
           onMouseMove={handleMouseMove}
+          onTouchStart={handleTouchMove}
+          onTouchMove={handleTouchMove}
           onMouseLeave={() => setHoverIdx(null)}
+          onTouchEnd={() => setHoverIdx(null)}
           role="img"
           aria-label={`${item.label} price trend`}
         >
@@ -223,7 +235,7 @@ export const SpotPriceCards: React.FC<SpotPriceCardsProps> = ({
         <button
           type="button"
           onClick={onQuickAddSpotPrice}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#007A76] bg-[#E6F6F5] hover:bg-[#d2efed] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 text-xs font-semibold text-[#007A76] bg-[#E6F6F5] hover:bg-[#d2efed] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
           <Plus className="w-3.5 h-3.5" />
           {actionLabel}
@@ -231,18 +243,18 @@ export const SpotPriceCards: React.FC<SpotPriceCardsProps> = ({
       </div>
 
       {summaries.length > 0 && (
-        <div className="bg-slate-900 text-slate-100 rounded-xl px-4 py-2.5 mb-4 flex items-center gap-5 overflow-x-auto custom-scrollbar">
+        <div className="bg-slate-900 text-slate-100 rounded-xl px-3.5 sm:px-4 py-2.5 mb-3 sm:mb-4 flex items-center gap-4 sm:gap-5 overflow-x-auto no-scrollbar">
           <span className="text-[11px] font-semibold text-[#2EC4B6] whitespace-nowrap shrink-0">
             {badgeText}
           </span>
-          <div className="flex items-center gap-6 divide-x divide-slate-700/80">
+          <div className="flex items-center gap-4 sm:gap-6 divide-x divide-slate-700/80">
             {summaries.map((item, idx) => {
               const isUp = item.change >= 0;
               return (
                 <div
                   key={item.key}
                   className={`flex items-center gap-2 text-xs whitespace-nowrap shrink-0 tabular-nums ${
-                    idx > 0 ? 'pl-6' : ''
+                    idx > 0 ? 'pl-4 sm:pl-6' : ''
                   }`}
                 >
                   <span className="font-medium text-slate-300">{item.label}</span>
@@ -276,7 +288,7 @@ export const SpotPriceCards: React.FC<SpotPriceCardsProps> = ({
           {emptyText}
         </div>
       ) : (
-        <div className={`grid grid-cols-1 sm:grid-cols-2 gap-4 ${gridColsClass}`}>
+        <div className={`grid grid-cols-2 gap-2.5 sm:gap-4 ${gridColsClass}`}>
           {summaries.map((item) => (
             <SpotPriceCard key={item.key} item={item} />
           ))}

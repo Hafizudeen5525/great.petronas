@@ -326,15 +326,24 @@ export const EntityComparisonChart: React.FC<EntityComparisonChartProps> = ({
 
   const resetHidden = () => setHiddenIds(new Set());
 
-  const handlePointerMove = (e: React.MouseEvent<HTMLDivElement>) => {
+  const updateHoverFromClientX = (clientX: number) => {
     if (!containerRef.current || masterDates.length === 0) return;
     const rect = containerRef.current.getBoundingClientRect();
     if (rect.width === 0) return;
-    const relX = ((e.clientX - rect.left) / rect.width) * CHART_WIDTH;
+    const relX = ((clientX - rect.left) / rect.width) * CHART_WIDTH;
     const clamped = Math.max(PAD_LEFT, Math.min(CHART_WIDTH - PAD_RIGHT, relX));
     const ratio = (clamped - PAD_LEFT) / plotWidth;
     const idx = Math.round(ratio * (masterDates.length - 1));
     setHoverIndex(Math.max(0, Math.min(masterDates.length - 1, idx)));
+  };
+
+  const handlePointerMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    updateHoverFromClientX(e.clientX);
+  };
+
+  const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    const touch = e.touches[0];
+    if (touch) updateHoverFromClientX(touch.clientX);
   };
 
   const activeHoverX =
@@ -373,7 +382,7 @@ export const EntityComparisonChart: React.FC<EntityComparisonChartProps> = ({
   return (
     <section
       aria-label="Entity P&L vs PETRONAS Group Trend"
-      className="bg-white border border-slate-200 rounded-2xl shadow-sm p-5"
+      className="bg-white border border-slate-200 rounded-2xl shadow-sm p-3.5 sm:p-5"
     >
       {/* Header Row */}
       <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-slate-100">
@@ -455,35 +464,42 @@ export const EntityComparisonChart: React.FC<EntityComparisonChartProps> = ({
           No historical entity EOD data available.
         </div>
       ) : (
-        <div
-          ref={containerRef}
-          onMouseMove={handlePointerMove}
-          onMouseLeave={() => setHoverIndex(null)}
-          className="relative mt-4 select-none cursor-crosshair"
-        >
-          {/* Floating Hover Tooltip */}
-          <AnimatePresence>
-            {hoverIndex !== null && activeHoverX !== null && masterDates[hoverIndex] && (
-              <motion.div
-                key="comp-tooltip"
-                initial={{ opacity: 0, y: 4 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.12 }}
-                style={{
-                  left:
-                    activeHoverX > CHART_WIDTH * 0.62
-                      ? undefined
-                      : `${(activeHoverX / CHART_WIDTH) * 100}%`,
-                  right:
-                    activeHoverX > CHART_WIDTH * 0.62
-                      ? `${((CHART_WIDTH - activeHoverX) / CHART_WIDTH) * 100}%`
-                      : undefined,
-                }}
-                className={`pointer-events-none absolute top-2 z-20 w-72 bg-slate-900 text-white rounded-xl p-3.5 shadow-xl border border-slate-700 ${
-                  activeHoverX > CHART_WIDTH * 0.62 ? 'mr-3' : 'ml-3'
-                }`}
-              >
+        <div className="mt-4">
+          <p className="sm:hidden text-[11px] text-slate-400 mb-1.5">
+            Swipe chart horizontally · tap any date to compare
+          </p>
+          <div className="overflow-x-auto custom-scrollbar -mx-1 px-1 pb-1">
+            <div
+              ref={containerRef}
+              onMouseMove={handlePointerMove}
+              onTouchStart={handleTouchMove}
+              onTouchMove={handleTouchMove}
+              onMouseLeave={() => setHoverIndex(null)}
+              className="relative min-w-[600px] sm:min-w-0 select-none cursor-crosshair"
+            >
+              {/* Floating Hover Tooltip (tablet & desktop only) */}
+              <AnimatePresence>
+                {hoverIndex !== null && activeHoverX !== null && masterDates[hoverIndex] && (
+                  <motion.div
+                    key="comp-tooltip"
+                    initial={{ opacity: 0, y: 4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0 }}
+                    transition={{ duration: 0.12 }}
+                    style={{
+                      left:
+                        activeHoverX > CHART_WIDTH * 0.62
+                          ? undefined
+                          : `${(activeHoverX / CHART_WIDTH) * 100}%`,
+                      right:
+                        activeHoverX > CHART_WIDTH * 0.62
+                          ? `${((CHART_WIDTH - activeHoverX) / CHART_WIDTH) * 100}%`
+                          : undefined,
+                    }}
+                    className={`hidden sm:block pointer-events-none absolute top-2 z-20 w-72 bg-slate-900 text-white rounded-xl p-3.5 shadow-xl border border-slate-700 ${
+                      activeHoverX > CHART_WIDTH * 0.62 ? 'mr-3' : 'ml-3'
+                    }`}
+                  >
                 <div className="flex items-center justify-between border-b border-slate-800 pb-2 mb-2">
                   <span className="text-xs font-bold text-[#2EC4B6]">
                     EOD {masterDates[hoverIndex].dateLabel}
@@ -701,12 +717,59 @@ export const EntityComparisonChart: React.FC<EntityComparisonChartProps> = ({
               );
             })}
           </svg>
+            </div>
+          </div>
+
+          {/* Mobile Docked Comparison Breakdown (replaces floating tooltip on phones) */}
+          {hoverIndex !== null && masterDates[hoverIndex] && (
+            <div className="sm:hidden mt-3 bg-slate-900 text-white rounded-xl p-3 text-xs tabular-nums space-y-1.5">
+              <div className="flex items-center justify-between border-b border-slate-800 pb-1.5">
+                <span className="font-bold text-[#2EC4B6]">
+                  EOD {masterDates[hoverIndex].dateLabel}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setHoverIndex(null)}
+                  className="text-[11px] text-slate-400 hover:text-white cursor-pointer"
+                >
+                  Clear
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-x-3 gap-y-1">
+                {hoverRows.map((row) => {
+                  const val = row.values[hoverIndex];
+                  if (val === null) return null;
+                  return (
+                    <div
+                      key={`m-tt-${row.id}`}
+                      className={`flex items-center justify-between gap-1 ${
+                        row.isGroup ? 'col-span-2 pb-1 border-b border-slate-800 font-bold' : ''
+                      }`}
+                    >
+                      <span className="inline-flex items-center gap-1 min-w-0 truncate text-slate-300">
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ backgroundColor: row.isGroup ? '#FFFFFF' : row.color }}
+                        />
+                        <span className="truncate">{row.label}</span>
+                      </span>
+                      <span className="shrink-0 font-semibold text-white">
+                        {mode === 'delta'
+                          ? formatSignedCurrency(val, true, currency, UNIT_FX_RATES)
+                          : formatCurrency(val, true, currency, UNIT_FX_RATES)}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
       {/* Interactive Legend Chips */}
       <div className="mt-4 pt-3.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
           {allLines.map((line) => {
             const isHidden = hiddenIds.has(line.id);
             const isSelectedEntity = selectedEntity === line.id;
@@ -724,7 +787,7 @@ export const EntityComparisonChart: React.FC<EntityComparisonChartProps> = ({
                   if (!isHidden) setHoveredLegendId(line.id);
                 }}
                 onMouseLeave={() => setHoveredLegendId(null)}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs transition-all cursor-pointer tabular-nums ${
+                className={`inline-flex items-center gap-1.5 min-h-[34px] sm:min-h-0 px-2.5 py-1 rounded-lg border text-xs transition-all cursor-pointer tabular-nums ${
                   isHidden
                     ? 'bg-slate-50 border-slate-200 text-slate-400 line-through opacity-60 hover:opacity-100'
                     : isSelectedEntity

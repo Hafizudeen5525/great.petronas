@@ -531,8 +531,8 @@ export const PllDeepDiveView: React.FC<PllDeepDiveViewProps> = ({
       </section>
 
       {/* 4 KPI Summary Cards */}
-      <section className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
-        <div className="bg-white border border-slate-200 rounded-2xl shadow-sm p-5">
+      <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
+        <div className="bg-white border border-slate-200 rounded-2xl shadow-sm p-4 sm:p-5">
           <div className="flex items-center justify-between text-xs text-slate-500">
             <span className="font-semibold text-slate-700">Total PLL P&amp;L</span>
             <span className="tabular-nums">{filteredRecords.length} strategies</span>
@@ -546,7 +546,7 @@ export const PllDeepDiveView: React.FC<PllDeepDiveViewProps> = ({
           </div>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-2xl shadow-sm p-5">
+        <div className="bg-white border border-slate-200 rounded-2xl shadow-sm p-4 sm:p-5">
           <div className="flex items-center justify-between text-xs text-slate-500">
             <span className="font-semibold text-slate-700">Realized / Unrealized</span>
             <span className="tabular-nums">
@@ -583,7 +583,7 @@ export const PllDeepDiveView: React.FC<PllDeepDiveViewProps> = ({
           </div>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-2xl shadow-sm p-5">
+        <div className="bg-white border border-slate-200 rounded-2xl shadow-sm p-4 sm:p-5">
           <div className="flex items-center justify-between text-xs text-slate-500">
             <span className="font-semibold text-slate-700">Revenue &amp; Volume</span>
             <span className="tabular-nums">{formatVolume(kpis.totalVolume)} MMBtu</span>
@@ -602,7 +602,7 @@ export const PllDeepDiveView: React.FC<PllDeepDiveViewProps> = ({
           </div>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-2xl shadow-sm p-5">
+        <div className="bg-white border border-slate-200 rounded-2xl shadow-sm p-4 sm:p-5">
           <div className="flex items-center justify-between text-xs text-slate-500">
             <div className="flex items-center gap-1.5">
               <span className="font-semibold text-slate-700">Risk &amp; Open Legs</span>
@@ -641,9 +641,9 @@ export const PllDeepDiveView: React.FC<PllDeepDiveViewProps> = ({
       </section>
 
       {/* Row 2: By Portfolio + By Index Exposure Matrix */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5">
         {/* Left: By Portfolio */}
-        <div className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl shadow-sm p-5 flex flex-col">
+        <div className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl shadow-sm p-4 sm:p-5 flex flex-col">
           <div className="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-slate-100">
             <div className="flex items-center gap-2">
               <h2 className="text-sm font-bold text-slate-800">By Portfolio</h2>
@@ -727,7 +727,7 @@ export const PllDeepDiveView: React.FC<PllDeepDiveViewProps> = ({
         </div>
 
         {/* Right: By Index Exposure (Physical vs Paper vs Net) */}
-        <div className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl shadow-sm p-5">
+        <div className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl shadow-sm p-4 sm:p-5">
           <div className="flex flex-wrap items-center justify-between gap-3 pb-3 mb-3 border-b border-slate-100">
             <div className="flex items-center gap-2">
               <h2 className="text-sm font-bold text-slate-800">
@@ -875,7 +875,7 @@ export const PllDeepDiveView: React.FC<PllDeepDiveViewProps> = ({
       </section>
 
       {/* Row 3: Delivery Month Realized vs Unrealized Breakdown */}
-      <section className="bg-white border border-slate-200 rounded-2xl shadow-sm p-5">
+      <section className="bg-white border border-slate-200 rounded-2xl shadow-sm p-4 sm:p-5">
         <div className="flex items-center justify-between gap-3 pb-3 mb-4 border-b border-slate-100">
           <div className="flex items-center gap-2">
             <h2 className="text-sm font-bold text-slate-800">
@@ -1345,7 +1345,7 @@ export const PllDeepDiveView: React.FC<PllDeepDiveViewProps> = ({
               transition={{ duration: 0.16 }}
               className="bg-white border border-slate-200 rounded-2xl shadow-2xl max-w-4xl w-full max-h-[88vh] flex flex-col overflow-hidden"
             >
-              <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
+              <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-slate-200 flex items-center justify-between gap-4">
                 <div>
                   <h3 className="text-base font-bold text-slate-900">
                     {selectedStrategy.strategyName}
@@ -1359,14 +1359,14 @@ export const PllDeepDiveView: React.FC<PllDeepDiveViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setSelectedStrategy(null)}
-                  className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
+                  className="p-2 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer min-w-[40px] min-h-[40px] inline-flex items-center justify-center"
                   aria-label="Close strategy detail"
                 >
                   <X className="w-5 h-5" />
                 </button>
               </div>
 
-              <div className="p-6 overflow-y-auto space-y-5 text-xs tabular-nums custom-scrollbar">
+              <div className="p-4 sm:p-6 overflow-y-auto space-y-4 sm:space-y-5 text-xs tabular-nums custom-scrollbar">
                 {/* Group 1 & 2: Cargo & Financial */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                   <div className="border border-slate-200 rounded-xl p-4 space-y-2">

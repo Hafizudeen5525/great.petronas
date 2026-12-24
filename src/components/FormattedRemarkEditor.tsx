@@ -256,7 +256,7 @@ export const FormattedRemarkEditor: React.FC<FormattedRemarkEditorProps> = ({
             title="Italic"
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => runCommand('italic')}
-            className={`p-1.5 rounded-md text-xs transition-colors cursor-pointer ${
+            className={`min-w-[34px] min-h-[34px] sm:min-w-0 sm:min-h-0 flex items-center justify-center p-1.5 rounded-md text-xs transition-colors cursor-pointer ${
               activeFormats.italic
                 ? 'bg-[#E6F6F5] text-[#007A76]'
                 : 'text-slate-600 hover:bg-slate-200/70 hover:text-slate-900'
@@ -270,7 +270,7 @@ export const FormattedRemarkEditor: React.FC<FormattedRemarkEditorProps> = ({
             title="Underline"
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => runCommand('underline')}
-            className={`p-1.5 rounded-md text-xs transition-colors cursor-pointer ${
+            className={`min-w-[34px] min-h-[34px] sm:min-w-0 sm:min-h-0 flex items-center justify-center p-1.5 rounded-md text-xs transition-colors cursor-pointer ${
               activeFormats.underline
                 ? 'bg-[#E6F6F5] text-[#007A76]'
                 : 'text-slate-600 hover:bg-slate-200/70 hover:text-slate-900'
@@ -284,7 +284,7 @@ export const FormattedRemarkEditor: React.FC<FormattedRemarkEditorProps> = ({
             title="Bullet List"
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => runCommand('insertUnorderedList')}
-            className={`p-1.5 rounded-md text-xs transition-colors cursor-pointer ${
+            className={`min-w-[34px] min-h-[34px] sm:min-w-0 sm:min-h-0 flex items-center justify-center p-1.5 rounded-md text-xs transition-colors cursor-pointer ${
               activeFormats.list
                 ? 'bg-[#E6F6F5] text-[#007A76]'
                 : 'text-slate-600 hover:bg-slate-200/70 hover:text-slate-900'
@@ -293,14 +293,14 @@ export const FormattedRemarkEditor: React.FC<FormattedRemarkEditorProps> = ({
             <List className="w-3.5 h-3.5" />
           </button>
 
-          <span className="h-4 w-px bg-slate-200 mx-1" aria-hidden="true" />
+          <span className="hidden sm:inline-block h-4 w-px bg-slate-200 mx-1" aria-hidden="true" />
 
           <button
             type="button"
             title="Highlight Positive (Teal)"
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => applyTone('#007A76')}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold text-[#007A76] hover:bg-[#E6F6F5] transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1 min-h-[34px] sm:min-h-0 px-2.5 sm:px-2 py-1 rounded-md text-[11px] font-semibold text-[#007A76] hover:bg-[#E6F6F5] transition-colors cursor-pointer"
           >
             <span className="w-2.5 h-2.5 rounded-full bg-[#00A19C]" />
             Teal
@@ -311,20 +311,20 @@ export const FormattedRemarkEditor: React.FC<FormattedRemarkEditorProps> = ({
             title="Highlight Negative (Red)"
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => applyTone('#DC2626')}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1 min-h-[34px] sm:min-h-0 px-2.5 sm:px-2 py-1 rounded-md text-[11px] font-semibold text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
           >
             <span className="w-2.5 h-2.5 rounded-full bg-red-600" />
             Red
           </button>
 
-          <span className="h-4 w-px bg-slate-200 mx-1" aria-hidden="true" />
+          <span className="hidden sm:inline-block h-4 w-px bg-slate-200 mx-1" aria-hidden="true" />
 
           <button
             type="button"
             title="Clear Formatting"
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => runCommand('removeFormat')}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium text-slate-600 hover:bg-slate-200/70 hover:text-slate-900 transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1 min-h-[34px] sm:min-h-0 px-2.5 sm:px-2 py-1 rounded-md text-[11px] font-medium text-slate-600 hover:bg-slate-200/70 hover:text-slate-900 transition-colors cursor-pointer"
           >
             <RemoveFormatting className="w-3.5 h-3.5" />
             Clear
@@ -350,7 +350,7 @@ export const FormattedRemarkEditor: React.FC<FormattedRemarkEditorProps> = ({
               onCancel();
             }
           }}
-          className="min-h-[68px] max-h-48 overflow-y-auto px-3 py-2 text-sm text-slate-800 leading-relaxed focus:outline-none [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:space-y-0.5"
+          className="min-h-[76px] max-h-48 overflow-y-auto px-3 py-2 text-sm text-slate-800 leading-relaxed focus:outline-none [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:space-y-0.5"
         />
       </div>
 
@@ -358,7 +358,7 @@ export const FormattedRemarkEditor: React.FC<FormattedRemarkEditorProps> = ({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="submit"
-            className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-[#00A19C] hover:bg-[#007A76] rounded-lg transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1 min-h-[36px] sm:min-h-0 px-3.5 sm:px-3 py-1.5 text-xs font-semibold text-white bg-[#00A19C] hover:bg-[#007A76] rounded-lg transition-colors cursor-pointer"
           >
             <Check className="w-3.5 h-3.5" />
             Save
@@ -366,7 +366,7 @@ export const FormattedRemarkEditor: React.FC<FormattedRemarkEditorProps> = ({
           <button
             type="button"
             onClick={onCancel}
-            className="px-3 py-1.5 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"
+            className="min-h-[36px] sm:min-h-0 px-3.5 sm:px-3 py-1.5 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"
           >
             Cancel
           </button>
