@@ -63,7 +63,9 @@ const SAFE_ENDPOINT_NAME_RE = /^[A-Za-z0-9_.:/-]{1,160}$/;
 const SAFE_PROVIDER_SERVICE_RE = /^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+){0,2}$/;
 
 const ALLOWED_GATEWAY_PATHS = new Set([
+  '/ai-gateway/mlflow/v1/responses',
   '/ai-gateway/mlflow/v1/chat/completions',
+  '/ai-gateway/openai/v1/responses',
   '/ai-gateway/openai/v1/chat/completions',
 ]);
 
@@ -108,7 +110,7 @@ export function getAiConfig() {
       ? gatewayPathRaw
       : providerServiceRaw
         ? '/ai-gateway/openai/v1/chat/completions'
-        : '/ai-gateway/mlflow/v1/chat/completions';
+        : '/ai-gateway/mlflow/v1/responses';
 
   const sp = getServicePrincipalConfig();
   const missing: string[] = [...sp.missing];
@@ -808,6 +810,9 @@ export async function invokeGovernedAiChat(params: {
     { role: 'user', content: trimmedMessage },
   ];
 
+  const useResponsesApi =
+    cfg.mode === 'gateway' && cfg.gatewayPath.endsWith('/responses');
+
   const requestUrl =
     cfg.mode === 'gateway'
       ? `https://${host}${cfg.gatewayPath}`
@@ -822,12 +827,22 @@ export async function invokeGovernedAiChat(params: {
     requestHeaders['Databricks-Model-Provider-Service'] = cfg.providerService;
   }
 
-  const bodyPayload: Record<string, unknown> = {
-    messages,
-    max_tokens: cfg.maxOutputTokens,
-    temperature: 0.2,
-  };
-  if (cfg.mode === 'gateway') {
+  // Newer Claude/reasoning models reject sampling params (e.g. temperature) with HTTP 400.
+  const bodyPayload: Record<string, unknown> = useResponsesApi
+    ? {
+        model: cfg.endpoint,
+        input: messages.map((m) => ({
+          role: m.role,
+          content: m.content,
+        })),
+        max_output_tokens: cfg.maxOutputTokens,
+      }
+    : {
+        messages,
+        max_tokens: cfg.maxOutputTokens,
+        ...(cfg.endpoint.toLowerCase().includes('claude') ? {} : { temperature: 0.2 }),
+      };
+  if (!useResponsesApi && cfg.mode === 'gateway') {
     bodyPayload.model = cfg.endpoint;
   }
 
@@ -860,6 +875,41 @@ export async function invokeGovernedAiChat(params: {
   }
 
   if (!resp.ok) {
+    let safeUpstreamReason = '';
+    try {
+      const rawErrText = await resp.text();
+      if (rawErrText) {
+        let extracted = rawErrText;
+        try {
+          const parsedErr = JSON.parse(rawErrText) as {
+            message?: unknown;
+            error?: { message?: unknown } | string;
+            detail?: unknown;
+          };
+          if (typeof parsedErr.error === 'string') {
+            extracted = parsedErr.error;
+          } else if (parsedErr.error && typeof parsedErr.error.message === 'string') {
+            extracted = parsedErr.error.message;
+          } else if (typeof parsedErr.message === 'string') {
+            extracted = parsedErr.message;
+          } else if (typeof parsedErr.detail === 'string') {
+            extracted = parsedErr.detail;
+          }
+        } catch {
+          // Non-JSON error body; keep raw text for truncation & redaction
+        }
+        safeUpstreamReason = sanitizeModelOutput(extracted)
+          .replace(/\s+/g, ' ')
+          .slice(0, 240);
+      }
+    } catch {
+      // Ignore body read failure
+    }
+
+    console.error(
+      `[AI] Upstream ${cfg.mode} (${useResponsesApi ? 'responses' : 'chat'}) returned HTTP ${resp.status}${safeUpstreamReason ? `: ${safeUpstreamReason}` : ''}`
+    );
+
     void recordAiAuditEvent({
       userId: user.userId,
       endpointMode: cfg.mode,
@@ -888,6 +938,12 @@ export async function invokeGovernedAiChat(params: {
         429
       );
     }
+    if (resp.status === 400 && safeUpstreamReason) {
+      throw new AiServiceError(
+        `Databricks AI endpoint rejected the request (HTTP 400): ${safeUpstreamReason}`,
+        502
+      );
+    }
     throw new AiServiceError(
       `Databricks AI endpoint returned HTTP ${resp.status}.`,
       502
@@ -895,33 +951,72 @@ export async function invokeGovernedAiChat(params: {
   }
 
   const data = (await resp.json()) as {
+    status?: string;
+    output_text?: string;
+    output?: Array<{
+      type?: string;
+      role?: string;
+      text?: string;
+      content?: Array<{ type?: string; text?: string }>;
+    }>;
     choices?: Array<{
       message?: { content?: string | Array<{ type?: string; text?: string }> };
     }>;
     usage?: {
+      input_tokens?: number;
+      output_tokens?: number;
       prompt_tokens?: number;
       completion_tokens?: number;
       total_tokens?: number;
     };
   };
 
-  const rawContent = data.choices?.[0]?.message?.content;
   let replyText = '';
-  if (typeof rawContent === 'string') {
-    replyText = rawContent;
-  } else if (Array.isArray(rawContent)) {
-    replyText = rawContent
-      .map((part) => (part && typeof part.text === 'string' ? part.text : ''))
-      .join('\n');
+  if (typeof data.output_text === 'string' && data.output_text.trim()) {
+    replyText = data.output_text;
+  } else if (Array.isArray(data.output)) {
+    const parts: string[] = [];
+    for (const item of data.output) {
+      if (!item || item.type === 'reasoning') continue;
+      if (item.type === 'output_text' && typeof item.text === 'string') {
+        parts.push(item.text);
+        continue;
+      }
+      if (Array.isArray(item.content)) {
+        for (const part of item.content) {
+          if (!part || part.type === 'reasoning' || part.type === 'thinking') continue;
+          if (typeof part.text === 'string') {
+            parts.push(part.text);
+          }
+        }
+      }
+    }
+    replyText = parts.join('\n');
+  } else {
+    const rawContent = data.choices?.[0]?.message?.content;
+    if (typeof rawContent === 'string') {
+      replyText = rawContent;
+    } else if (Array.isArray(rawContent)) {
+      replyText = rawContent
+        .map((part) => (part && typeof part.text === 'string' ? part.text : ''))
+        .join('\n');
+    }
   }
 
   if (!replyText.trim()) {
+    if (data.status === 'incomplete') {
+      throw new AiServiceError(
+        'The AI model hit the output token limit before completing a reply. Try a shorter question or increase AI_MAX_OUTPUT_TOKENS.',
+        502
+      );
+    }
     throw new AiServiceError('The AI endpoint returned an empty response.', 502);
   }
 
   const safeReply = sanitizeModelOutput(replyText);
-  const promptTokens = Number(data.usage?.prompt_tokens) || 0;
-  const completionTokens = Number(data.usage?.completion_tokens) || 0;
+  const promptTokens = Number(data.usage?.input_tokens ?? data.usage?.prompt_tokens) || 0;
+  const completionTokens =
+    Number(data.usage?.output_tokens ?? data.usage?.completion_tokens) || 0;
   const totalTokens =
     Number(data.usage?.total_tokens) || promptTokens + completionTokens;
 
