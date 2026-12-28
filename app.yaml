@@ -13,7 +13,7 @@ env:
   - name: LAKEBASE_SCHEMA
     value: "great.petronas"
   # Approved Databricks Unity AI Gateway model or Model Serving endpoint
-   - name: DATABRICKS_AI_ENDPOINT
+  - name: DATABRICKS_AI_ENDPOINT
     valueFrom: model
   - name: DATABRICKS_AI_MODE
     value: "gateway"
