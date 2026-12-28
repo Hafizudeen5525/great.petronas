@@ -11,6 +11,12 @@ import {
   saveSharedSection,
 } from './server/lakebaseClient.ts';
 import type { LakebaseSection } from './server/lakebaseClient.ts';
+import {
+  AiServiceError,
+  getAiStatusForCaller,
+  invokeGovernedAiChat,
+} from './server/aiClient.ts';
+import type { AiChatMessageInput } from './server/aiClient.ts';
 
 const VALID_SECTIONS = new Set<LakebaseSection>([
   'pnl',
@@ -130,6 +136,64 @@ async function startServer() {
       }
       res.status(500).json({
         error: 'Unexpected server error while saving workspace snapshot.',
+      });
+    }
+  });
+
+  // Approved Databricks Unity AI Gateway / Model Serving Assistant (Governed)
+  app.get('/api/ai/status', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const auth = await verifyIncomingAuth(req.headers.authorization);
+    res.json(
+      await getAiStatusForCaller(
+        auth,
+        req.headers as Record<string, string | string[] | undefined>
+      )
+    );
+  });
+
+  app.post('/api/ai/chat', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const auth = await verifyIncomingAuth(req.headers.authorization);
+    if (!auth.allowed) {
+      res.status(auth.statusCode).json({ error: auth.error || 'Unauthorized' });
+      return;
+    }
+
+    const body =
+      req.body && typeof req.body === 'object'
+        ? (req.body as {
+            message?: unknown;
+            history?: unknown;
+            currency?: unknown;
+            selectedEntity?: unknown;
+          })
+        : null;
+    if (!body || typeof body.message !== 'string') {
+      res.status(400).json({ error: 'Request must include a text message.' });
+      return;
+    }
+
+    try {
+      const result = await invokeGovernedAiChat({
+        auth,
+        headers: req.headers as Record<string, string | string[] | undefined>,
+        message: body.message,
+        history: Array.isArray(body.history)
+          ? (body.history as AiChatMessageInput[])
+          : [],
+        currency: typeof body.currency === 'string' ? body.currency : 'USD',
+        selectedEntity:
+          typeof body.selectedEntity === 'string' ? body.selectedEntity : null,
+      });
+      res.json(result);
+    } catch (err) {
+      if (err instanceof AiServiceError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      res.status(500).json({
+        error: 'Unexpected server error while processing AI request.',
       });
     }
   });

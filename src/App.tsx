@@ -97,6 +97,7 @@ import {
   saveLakebaseSection,
 } from './utils/lakebaseApi';
 import type { LakebaseSyncState } from './components/LakebaseSyncCard';
+import { AiAssistantDrawer } from './components/AiAssistantDrawer';
 
 type ActiveTab = 'dashboard' | 'data-input';
 
@@ -3321,6 +3322,7 @@ export default function App() {
           </nav>
         </main>
       </div>
+      <AiAssistantDrawer currency={currency} selectedEntity={selectedEntity} />
     </MotionConfig>
   );
 }

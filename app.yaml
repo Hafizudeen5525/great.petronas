@@ -12,5 +12,20 @@ env:
   # Quoted schema name in Lakebase Postgres. If "great" is your database and "petronas" is your schema, change to "petronas".
   - name: LAKEBASE_SCHEMA
     value: "great.petronas"
+  # Approved Databricks Unity AI Gateway model or Model Serving endpoint (no secrets, no external public AI)
+  # Set DATABRICKS_AI_ENDPOINT via Databricks App settings or uncomment and fill with your approved endpoint name:
+  # - name: DATABRICKS_AI_ENDPOINT
+  #   valueFrom: serving-endpoint
+  # - name: DATABRICKS_AI_MODE
+  #   value: "serving"   # "serving" or "gateway"
+  # Conservative usage & spending controls (all optional — defaults applied in server code)
+  - name: AI_RATE_LIMIT_PER_USER_PER_MIN
+    value: "10"
+  - name: AI_DAILY_REQUEST_LIMIT_PER_USER
+    value: "60"
+  - name: AI_DAILY_TOKEN_BUDGET
+    value: "250000"
+  - name: AI_MAX_OUTPUT_TOKENS
+    value: "600"
   # Note: PGHOST, PGPORT, PGDATABASE, PGUSER, PGSSLMODE, DATABRICKS_HOST,
   # DATABRICKS_CLIENT_ID, and DATABRICKS_CLIENT_SECRET are auto-injected by Databricks Apps.

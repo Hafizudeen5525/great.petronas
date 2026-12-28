@@ -11,6 +11,11 @@ import type {
   SpotPriceRow,
 } from '../src/types/pnl.ts';
 import { isServerAuthEnforced } from './authVerifier.ts';
+import {
+  DatabricksAuthError,
+  getDatabricksServicePrincipalToken,
+  sanitizeDatabricksHost,
+} from './databricksAuth.ts';
 
 const { Pool } = pg;
 
@@ -76,38 +81,9 @@ const DEFAULT_SCHEMA = 'great.petronas';
 const MAX_PNL_ROWS = 50_000;
 const INSERT_BATCH_SIZE = 250;
 
-const ALLOWED_DATABRICKS_SUFFIXES = [
-  '.cloud.databricks.com',
-  '.azuredatabricks.net',
-  '.gcp.databricks.com',
-  '.databricks.com',
-];
-
 // Allows either a single identifier (e.g. "petronas") or a literal dotted schema (e.g. "great.petronas").
 const SAFE_SCHEMA_RE = /^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)?$/;
 const SAFE_ENDPOINT_RE = /^projects\/[A-Za-z0-9_-]+\/branches\/[A-Za-z0-9_-]+\/endpoints\/[A-Za-z0-9_-]+$/;
-
-function sanitizeDatabricksHost(rawHost: string): string | null {
-  const trimmed = rawHost.trim();
-  if (!trimmed) return null;
-
-  const candidateUrl = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
-  let parsed: URL;
-  try {
-    parsed = new URL(candidateUrl);
-  } catch {
-    return null;
-  }
-
-  if (parsed.protocol !== 'https:') return null;
-  if (parsed.username || parsed.password || parsed.port) return null;
-
-  const hostname = parsed.hostname.toLowerCase();
-  const isAllowed = ALLOWED_DATABRICKS_SUFFIXES.some((s) => hostname.endsWith(s));
-  if (!isAllowed || !/^[a-z0-9.-]+$/.test(hostname)) return null;
-
-  return hostname;
-}
 
 function getSchemaName(): string {
   const raw = (process.env.LAKEBASE_SCHEMA || DEFAULT_SCHEMA).trim();
@@ -181,64 +157,9 @@ function getLakebaseConfig() {
   };
 }
 
-// Cached short-lived workspace M2M token + Lakebase OAuth DB token
-let cachedWorkspaceToken: { token: string; expiresAt: number } | null = null;
+// Cached short-lived Lakebase OAuth DB token
 let cachedDbToken: { token: string; expiresAt: number } | null = null;
 let inFlightDbTokenPromise: Promise<string> | null = null;
-
-async function fetchWorkspaceAccessToken(
-  cfg: ReturnType<typeof getLakebaseConfig>
-): Promise<string> {
-  if (cachedWorkspaceToken && cachedWorkspaceToken.expiresAt > Date.now() + 60_000) {
-    return cachedWorkspaceToken.token;
-  }
-
-  if (!cfg.databricksHost || !cfg.clientId || !cfg.clientSecret) {
-    throw new LakebaseError(
-      'Missing Databricks workspace credentials to mint a Lakebase database token.',
-      503
-    );
-  }
-
-  const basic = Buffer.from(`${cfg.clientId}:${cfg.clientSecret}`, 'utf8').toString(
-    'base64'
-  );
-  const resp = await fetch(`https://${cfg.databricksHost}/oidc/v1/token`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Basic ${basic}`,
-      'Content-Type': 'application/x-www-form-urlencoded',
-      Accept: 'application/json',
-    },
-    body: new URLSearchParams({
-      grant_type: 'client_credentials',
-      scope: 'all-apis',
-    }),
-    signal: AbortSignal.timeout(15_000),
-  });
-
-  if (!resp.ok) {
-    throw new LakebaseError(
-      'Failed to obtain a Databricks workspace OAuth token for Lakebase.',
-      502
-    );
-  }
-
-  const data = (await resp.json()) as {
-    access_token?: string;
-    expires_in?: number;
-  };
-  if (!data.access_token) {
-    throw new LakebaseError('Workspace OAuth response did not contain a token.', 502);
-  }
-
-  const ttlMs = (typeof data.expires_in === 'number' ? data.expires_in : 3600) * 1000;
-  cachedWorkspaceToken = {
-    token: data.access_token,
-    expiresAt: Date.now() + ttlMs,
-  };
-  return data.access_token;
-}
 
 async function resolveLakebasePassword(): Promise<string> {
   const cfg = getLakebaseConfig();
@@ -264,7 +185,20 @@ async function resolveLakebasePassword(): Promise<string> {
         );
       }
 
-      const workspaceToken = await fetchWorkspaceAccessToken(cfg);
+      let workspaceToken: string;
+      try {
+        const sp = await getDatabricksServicePrincipalToken();
+        workspaceToken = sp.accessToken;
+      } catch (err) {
+        if (err instanceof DatabricksAuthError) {
+          throw new LakebaseError(err.message, err.statusCode);
+        }
+        throw new LakebaseError(
+          'Failed to obtain a Databricks workspace OAuth token for Lakebase.',
+          502
+        );
+      }
+
       const resp = await fetch(
         `https://${cfg.databricksHost}/api/2.0/postgres/credentials`,
         {
@@ -424,6 +358,22 @@ async function ensureSchema(pool: PgPool): Promise<string> {
         row_count INTEGER NOT NULL DEFAULT 0,
         updated_by TEXT,
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS ${tableRef(schemaName, 'ai_audit_log')} (
+        id BIGSERIAL PRIMARY KEY,
+        workspace_key TEXT NOT NULL DEFAULT 'shared',
+        user_id TEXT NOT NULL,
+        endpoint_mode TEXT NOT NULL,
+        outcome TEXT NOT NULL,
+        scope_entities TEXT,
+        prompt_tokens INTEGER NOT NULL DEFAULT 0,
+        completion_tokens INTEGER NOT NULL DEFAULT 0,
+        total_tokens INTEGER NOT NULL DEFAULT 0,
+        blocked_reason TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
     `);
 
@@ -972,3 +922,46 @@ export async function saveAllSharedSections(
     client.release();
   }
 }
+
+export async function recordAiAuditEvent(event: {
+  userId: string;
+  endpointMode: string;
+  outcome: 'allowed' | 'blocked' | 'rate_limited' | 'error';
+  scopeEntities: string[];
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  blockedReason?: string | null;
+}): Promise<void> {
+  const cfg = getLakebaseConfig();
+  if (!cfg.configured) return;
+
+  try {
+    const pool = getPool();
+    const schemaName = await ensureSchema(pool);
+    await pool.query(
+      `INSERT INTO ${tableRef(schemaName, 'ai_audit_log')}
+         (workspace_key, user_id, endpoint_mode, outcome, scope_entities,
+          prompt_tokens, completion_tokens, total_tokens, blocked_reason, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW())`,
+      [
+        WORKSPACE_KEY,
+        event.userId.slice(0, 120),
+        event.endpointMode.slice(0, 40),
+        event.outcome,
+        event.scopeEntities.join(',').slice(0, 300),
+        Math.max(0, Math.round(event.promptTokens)),
+        Math.max(0, Math.round(event.completionTokens)),
+        Math.max(0, Math.round(event.totalTokens)),
+        event.blockedReason ? event.blockedReason.slice(0, 160) : null,
+      ]
+    );
+  } catch {
+    // Audit write is best-effort and must never break request handling or expose errors
+  }
+}
+
+export function isLakebaseConfigured(): boolean {
+  return getLakebaseConfig().configured;
+}
+
