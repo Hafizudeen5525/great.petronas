@@ -3,14 +3,13 @@ import {
   FxRates,
   GroupLimitMode,
   HistoricalFxRow,
-  PllStrategyRecord,
   PnlRecord,
   SpotPriceColumn,
   SpotPriceRow,
 } from '../types/pnl';
 import { acquireIdToken } from '../auth/msalConfig';
 
-export type LakebaseSection = 'pnl' | 'market' | 'limits' | 'remarks' | 'pll';
+export type LakebaseSection = 'pnl' | 'market' | 'limits' | 'remarks';
 
 export interface LakebaseStatus {
   configured: boolean;
@@ -50,11 +49,6 @@ export interface SharedDatasetPayload {
   };
   remarks?: {
     customRemarks: Record<string, string>;
-  };
-  pll?: {
-    records: PllStrategyRecord[];
-    isSamplePll: boolean;
-    fileName: string | null;
   };
 }
 

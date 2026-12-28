@@ -14,7 +14,6 @@ import {
   Menu,
   X,
   SlidersHorizontal,
-  Ship,
   MessageSquareText,
   FileDown,
   FileText,
@@ -29,13 +28,11 @@ import {
   DEFAULT_SAMPLE_PRICE_ROWS,
   DEFAULT_SAMPLE_RECORDS,
 } from './data/sampleData';
-import { DEFAULT_SAMPLE_PLL_RECORDS } from './data/samplePllData';
 import {
   CurrencyCode,
   FxRates,
   GroupLimitMode,
   HistoricalFxRow,
-  PllStrategyRecord,
   PnlRecord,
   PnlStatusType,
   SpotPriceColumn,
@@ -74,7 +71,6 @@ import {
   parseWorkbookTab,
   readWorkbookFromBuffer,
 } from './utils/excelParser';
-import { parsePllMasterSheet } from './utils/pllParser';
 import { downloadDashboardReportPdf } from './utils/reportExporter';
 import { downloadInteractiveHtmlReport } from './utils/htmlReportExporter';
 import { GreatLogo } from './components/GreatLogo';
@@ -84,7 +80,6 @@ import { EntityComparisonChart } from './components/EntityComparisonChart';
 import { SpotPriceCards } from './components/SpotPriceCards';
 import { EntityLedgerTable } from './components/EntityLedgerTable';
 import { DataInputView } from './components/DataInputView';
-import { PllDeepDiveView } from './components/PllDeepDiveView';
 import { MddSpeedometer } from './components/MddSpeedometer';
 import {
   FormattedRemarkContent,
@@ -103,7 +98,7 @@ import {
 } from './utils/lakebaseApi';
 import type { LakebaseSyncState } from './components/LakebaseSyncCard';
 
-type ActiveTab = 'dashboard' | 'pll-deep-dive' | 'data-input';
+type ActiveTab = 'dashboard' | 'data-input';
 
 const STORAGE_LIMITS_KEY = 'great_entity_mdd_limits_v3';
 const STORAGE_LIMIT_UNITS_KEY = 'great_entity_mdd_limit_units_v1';
@@ -188,15 +183,6 @@ export default function App() {
   const [parseError, setParseError] = useState<string | null>(null);
   const [priceParseMessage, setPriceParseMessage] = useState<string | null>(null);
   const [fxParseMessage, setFxParseMessage] = useState<string | null>(null);
-
-  const [pllRecords, setPllRecords] = useState<PllStrategyRecord[]>(
-    DEFAULT_SAMPLE_PLL_RECORDS
-  );
-  const [isSamplePll, setIsSamplePll] = useState<boolean>(true);
-  const [pllFileName, setPllFileName] = useState<string | null>(null);
-  const [pllWorkbookRef, setPllWorkbookRef] = useState<WorkbookData | null>(null);
-  const [pllSheetName, setPllSheetName] = useState<string>('Combined Master Sheet');
-  const [pllParseError, setPllParseError] = useState<string | null>(null);
 
   const [selectedEntity, setSelectedEntity] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
@@ -449,16 +435,6 @@ export default function App() {
       lastSavedSigRef.current.remarks = JSON.stringify(dataset.remarks);
       setCustomRemarks(dataset.remarks.customRemarks ?? {});
     }
-    if (dataset.pll) {
-      lastSavedSigRef.current.pll = JSON.stringify({
-        records: dataset.pll.records,
-        isSamplePll: dataset.pll.isSamplePll,
-        fileName: dataset.pll.fileName,
-      });
-      setPllRecords(dataset.pll.records);
-      setIsSamplePll(dataset.pll.isSamplePll);
-      setPllFileName(dataset.pll.fileName);
-    }
     setLakebaseLastSavedAt(dataset.lastUpdatedAt);
     setLakebaseLastSavedBy(dataset.lastUpdatedBy);
   }, []);
@@ -497,7 +473,6 @@ export default function App() {
             gerlMyr,
           }),
           remarks: JSON.stringify({ customRemarks }),
-          pll: JSON.stringify({ records: pllRecords, isSamplePll, fileName: pllFileName }),
         };
       }
       lakebaseReadyRef.current = true;
@@ -602,14 +577,6 @@ export default function App() {
     scheduleLakebaseSave('remarks', { customRemarks });
   }, [customRemarks, scheduleLakebaseSave]);
 
-  useEffect(() => {
-    scheduleLakebaseSave('pll', {
-      records: pllRecords,
-      isSamplePll,
-      fileName: pllFileName,
-    });
-  }, [pllRecords, isSamplePll, pllFileName, scheduleLakebaseSave]);
-
   const handlePushAllToLakebase = useCallback(async () => {
     setLakebaseBusy(true);
     setLakebaseSyncState('saving');
@@ -626,7 +593,6 @@ export default function App() {
         gerlMyr,
       },
       remarks: { customRemarks },
-      pll: { records: pllRecords, isSamplePll, fileName: pllFileName },
     };
     try {
       const res = await saveAllLakebaseSections(snapshot);
@@ -635,7 +601,6 @@ export default function App() {
         market: JSON.stringify(snapshot.market),
         limits: JSON.stringify(snapshot.limits),
         remarks: JSON.stringify(snapshot.remarks),
-        pll: JSON.stringify(snapshot.pll),
       };
       setLakebaseLastSavedAt(res.updatedAt);
       setLakebaseLastSavedBy(res.updatedBy);
@@ -668,9 +633,6 @@ export default function App() {
     customGroupLimitUnit,
     gerlMyr,
     customRemarks,
-    pllRecords,
-    isSamplePll,
-    pllFileName,
   ]);
 
   useEffect(() => {
@@ -1428,20 +1390,6 @@ export default function App() {
         setEntityLimitUnits((prev) => ({ ...prev, ...limitsResult.limitUnits }));
       }
 
-      // Also auto-parse Combined Master Sheet if included in the uploaded workbook
-      const hasPllSheet = (wb.SheetNames ?? []).some(
-        (s) => s.trim().toLowerCase() === pllSheetName.trim().toLowerCase()
-      );
-      if (hasPllSheet) {
-        const pllResult = parsePllMasterSheet(wb, pllSheetName);
-        if (!pllResult.error && pllResult.records.length > 0) {
-          setPllWorkbookRef(wb);
-          setPllFileName(file.name);
-          setPllRecords(pllResult.records);
-          setIsSamplePll(false);
-          setPllParseError(null);
-        }
-      }
     } catch (err) {
       setParseError(
         err instanceof Error
@@ -1449,50 +1397,6 @@ export default function App() {
           : 'Unable to read Excel file.'
       );
     }
-  };
-
-  const handleUploadPllMasterWorkbook = async (file: File) => {
-    try {
-      const buffer = await file.arrayBuffer();
-      const wb = readWorkbookFromBuffer(buffer);
-      setPllWorkbookRef(wb);
-      setPllFileName(file.name);
-
-      const result = parsePllMasterSheet(wb, pllSheetName);
-      setPllParseError(result.error);
-      if (!result.error && result.records.length > 0) {
-        setPllRecords(result.records);
-        setIsSamplePll(false);
-      }
-    } catch (err) {
-      setPllParseError(
-        err instanceof Error
-          ? `Unable to read PLL workbook: ${err.message}`
-          : 'Unable to read PLL Excel file.'
-      );
-    }
-  };
-
-  const handlePllSheetNameChange = (newSheetName: string) => {
-    setPllSheetName(newSheetName);
-    const activeWb = pllWorkbookRef ?? workbookRef;
-    if (!activeWb) return;
-
-    const result = parsePllMasterSheet(activeWb, newSheetName);
-    setPllParseError(result.error);
-    if (!result.error && result.records.length > 0) {
-      setPllRecords(result.records);
-      setIsSamplePll(false);
-    }
-  };
-
-  const handleResetSamplePll = () => {
-    setPllRecords(DEFAULT_SAMPLE_PLL_RECORDS);
-    setIsSamplePll(true);
-    setPllFileName(null);
-    setPllWorkbookRef(null);
-    setPllSheetName('Combined Master Sheet');
-    setPllParseError(null);
   };
 
   const handleTargetTabChange = (newTab: string) => {
@@ -1683,7 +1587,6 @@ export default function App() {
     icon: React.ComponentType<{ className?: string }>;
   }> = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-    { id: 'pll-deep-dive', label: 'PLL Deep Dive', icon: Ship },
     { id: 'data-input', label: 'Data Input', icon: FileSpreadsheet },
   ];
 
@@ -1888,28 +1791,16 @@ export default function App() {
 
               <div className="flex items-center gap-2 min-w-0">
                 <h1 className="text-sm sm:text-base lg:text-lg font-bold text-slate-900 truncate">
-                  {activeTab === 'dashboard'
-                    ? 'P&L & Risk Dashboard'
-                    : activeTab === 'pll-deep-dive'
-                      ? 'PLL Deep Dive'
-                      : 'Data Input'}
+                  {activeTab === 'dashboard' ? 'P&L & Risk Dashboard' : 'Data Input'}
                 </h1>
                 <span className="hidden md:inline text-slate-300" aria-hidden="true">
                   ·
                 </span>
                 <span className="hidden md:inline text-xs font-medium text-slate-500 truncate">
-                  {activeTab === 'pll-deep-dive'
-                    ? `${pllRecords.length} strategies · ${pllSheetName}`
-                    : `${scopeTitle}${latestConsolidated ? ` · EOD ${latestConsolidated.dateLabel}` : ''}`}
+                  {`${scopeTitle}${latestConsolidated ? ` · EOD ${latestConsolidated.dateLabel}` : ''}`}
                 </span>
                 <span className="hidden sm:inline-flex">
-                  <InfoTip
-                    text={
-                      activeTab === 'pll-deep-dive'
-                        ? 'Strategy, portfolio, index exposure, and risk drill-down from Combined Master Sheet (58 columns A–BF).'
-                        : 'Group Risk Exposure Analysis for Trading (GREAT) for PETRONAS Trading.'
-                    }
-                  />
+                  <InfoTip text="Group Risk Exposure Analysis for Trading (GREAT) for PETRONAS Trading." />
                 </span>
               </div>
             </div>
@@ -1926,8 +1817,7 @@ export default function App() {
                 </button>
               )}
 
-              {activeTab !== 'pll-deep-dive' && (
-                <div
+              <div
                   className="hidden sm:inline-flex items-center p-0.5 bg-slate-100 rounded-lg border border-slate-200/80"
                   role="group"
                   aria-label="Display Currency"
@@ -1947,7 +1837,6 @@ export default function App() {
                     </button>
                   ))}
                 </div>
-              )}
 
               {activeTab === 'dashboard' && (
                 <div className="relative hidden lg:block" ref={downloadMenuRef} data-download-menu="true">
@@ -2129,25 +2018,6 @@ export default function App() {
                       },
                       busy: lakebaseBusy,
                     }}
-                  />
-                </motion.div>
-              ) : activeTab === 'pll-deep-dive' ? (
-                <motion.div
-                  key="tab-pll-deep-dive"
-                  initial={{ opacity: 0, x: 12 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  exit={{ opacity: 0, x: -12 }}
-                  transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-                >
-                  <PllDeepDiveView
-                    records={pllRecords}
-                    isSamplePll={isSamplePll}
-                    pllFileName={pllFileName}
-                    pllSheetName={pllSheetName}
-                    pllParseError={pllParseError}
-                    onUploadMasterWorkbook={handleUploadPllMasterWorkbook}
-                    onPllSheetNameChange={handlePllSheetNameChange}
-                    onResetSamplePll={handleResetSamplePll}
                   />
                 </motion.div>
               ) : (
@@ -3167,17 +3037,6 @@ export default function App() {
                       </div>
 
                       <div className="flex items-center gap-2">
-                        {selectedEntity?.toUpperCase() === 'PLL' && (
-                          <button
-                            type="button"
-                            onClick={() => setActiveTab('pll-deep-dive')}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#00A19C] hover:bg-[#007A76] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                          >
-                            <Ship className="w-3.5 h-3.5" />
-                            PLL Strategy Deep Dive
-                            <ChevronRight className="w-3.5 h-3.5" />
-                          </button>
-                        )}
                         {selectedEntity && (
                           <button
                             type="button"
@@ -3425,11 +3284,10 @@ export default function App() {
             aria-label="Mobile Navigation"
             className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 pb-safe"
           >
-            <div className="grid grid-cols-3 h-15">
+            <div className="grid grid-cols-2 h-15">
               {(
                 [
                   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-                  { id: 'pll-deep-dive', label: 'PLL', icon: Ship },
                   { id: 'data-input', label: 'Data Input', icon: FileSpreadsheet },
                 ] as const
               ).map(({ id, label, icon: Icon }) => {

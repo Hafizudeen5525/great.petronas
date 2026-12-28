@@ -17,7 +17,6 @@ const VALID_SECTIONS = new Set<LakebaseSection>([
   'market',
   'limits',
   'remarks',
-  'pll',
 ]);
 
 const __filename = fileURLToPath(import.meta.url);

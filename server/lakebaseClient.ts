@@ -5,7 +5,6 @@ import type {
   FxRates,
   GroupLimitMode,
   HistoricalFxRow,
-  PllStrategyRecord,
   PnlRecord,
   PnlStatusType,
   SpotPriceColumn,
@@ -15,7 +14,7 @@ import { isServerAuthEnforced } from './authVerifier.ts';
 
 const { Pool } = pg;
 
-export type LakebaseSection = 'pnl' | 'market' | 'limits' | 'remarks' | 'pll';
+export type LakebaseSection = 'pnl' | 'market' | 'limits' | 'remarks';
 
 export interface LakebaseStatusResponse {
   configured: boolean;
@@ -61,11 +60,6 @@ export interface SharedLakebaseDataset {
   remarks?: {
     customRemarks: Record<string, string>;
   };
-  pll?: {
-    records: PllStrategyRecord[];
-    isSamplePll: boolean;
-    fileName: string | null;
-  };
 }
 
 export class LakebaseError extends Error {
@@ -80,7 +74,6 @@ export class LakebaseError extends Error {
 const WORKSPACE_KEY = 'shared';
 const DEFAULT_SCHEMA = 'great.petronas';
 const MAX_PNL_ROWS = 50_000;
-const MAX_PLL_ROWS = 20_000;
 const INSERT_BATCH_SIZE = 250;
 
 const ALLOWED_DATABRICKS_SUFFIXES = [
@@ -424,16 +417,6 @@ async function ensureSchema(pool: PgPool): Promise<string> {
     `);
 
     await client.query(`
-      CREATE TABLE IF NOT EXISTS ${tableRef(schemaName, 'pll_records')} (
-        workspace_key TEXT NOT NULL DEFAULT 'shared',
-        id TEXT NOT NULL,
-        payload JSONB NOT NULL,
-        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        PRIMARY KEY (workspace_key, id)
-      )
-    `);
-
-    await client.query(`
       CREATE TABLE IF NOT EXISTS ${tableRef(schemaName, 'sync_audit_log')} (
         id BIGSERIAL PRIMARY KEY,
         workspace_key TEXT NOT NULL DEFAULT 'shared',
@@ -556,7 +539,7 @@ export async function loadSharedDataset(): Promise<SharedLakebaseDataset> {
   const pool = getPool();
   const schemaName = await ensureSchema(pool);
 
-  const [pnlRes, settingsRes, pllRes, auditRes] = await Promise.all([
+  const [pnlRes, settingsRes, auditRes] = await Promise.all([
     pool.query<{
       id: string;
       date_key: string;
@@ -589,13 +572,6 @@ export async function loadSharedDataset(): Promise<SharedLakebaseDataset> {
        WHERE workspace_key = $1`,
       [WORKSPACE_KEY]
     ),
-    pool.query<{ id: string; payload: PllStrategyRecord }>(
-      `SELECT id, payload
-       FROM ${tableRef(schemaName, 'pll_records')}
-       WHERE workspace_key = $1
-       ORDER BY id ASC`,
-      [WORKSPACE_KEY]
-    ),
     pool.query<{ updated_at: string; updated_by: string | null }>(
       `SELECT updated_at, updated_by
        FROM ${tableRef(schemaName, 'sync_audit_log')}
@@ -614,7 +590,6 @@ export async function loadSharedDataset(): Promise<SharedLakebaseDataset> {
   const latestAudit = auditRes.rows[0] ?? null;
   const hasData =
     pnlRes.rows.length > 0 ||
-    pllRes.rows.length > 0 ||
     settingsMap.size > 0 ||
     Boolean(latestAudit);
 
@@ -689,18 +664,6 @@ export async function loadSharedDataset(): Promise<SharedLakebaseDataset> {
     | undefined;
   if (remarksSetting && typeof remarksSetting.remarks === 'object') {
     response.remarks = { customRemarks: remarksSetting.remarks ?? {} };
-  }
-
-  if (pllRes.rows.length > 0 || settingsMap.has('pll_meta')) {
-    const pllMeta = (settingsMap.get('pll_meta') ?? {}) as {
-      isSamplePll?: boolean;
-      fileName?: string | null;
-    };
-    response.pll = {
-      records: pllRes.rows.map((r) => r.payload),
-      isSamplePll: Boolean(pllMeta.isSamplePll),
-      fileName: typeof pllMeta.fileName === 'string' ? pllMeta.fileName : null,
-    };
   }
 
   return response;
@@ -933,73 +896,6 @@ async function saveRemarksInTx(
   return Object.keys(remarks).length;
 }
 
-async function savePllInTx(
-  client: PoolClient,
-  schemaName: string,
-  payload: { records?: unknown; isSamplePll?: unknown; fileName?: unknown },
-  updatedBy: string
-): Promise<number> {
-  if (!Array.isArray(payload.records)) {
-    throw new LakebaseError('Invalid PLL records payload.', 400);
-  }
-  if (payload.records.length > MAX_PLL_ROWS) {
-    throw new LakebaseError(
-      `PLL record count exceeds limit (${MAX_PLL_ROWS.toLocaleString()}).`,
-      413
-    );
-  }
-
-  const seenIds = new Set<string>();
-  const cleaned: Array<{ id: string; payload: PllStrategyRecord }> = [];
-  for (let i = 0; i < payload.records.length; i++) {
-    const rec = payload.records[i] as Partial<PllStrategyRecord> | null;
-    if (!rec || typeof rec !== 'object') continue;
-    let id = String(rec.id ?? `pll-${i}`).trim() || `pll-${i}`;
-    if (seenIds.has(id)) {
-      id = `${id}-${i}`;
-    }
-    seenIds.add(id);
-    cleaned.push({ id, payload: rec as PllStrategyRecord });
-  }
-
-  await client.query(
-    `DELETE FROM ${tableRef(schemaName, 'pll_records')} WHERE workspace_key = $1`,
-    [WORKSPACE_KEY]
-  );
-
-  for (let i = 0; i < cleaned.length; i += INSERT_BATCH_SIZE) {
-    const batch = cleaned.slice(i, i + INSERT_BATCH_SIZE);
-    const values: unknown[] = [];
-    const tuples: string[] = [];
-
-    for (const r of batch) {
-      const base = values.length;
-      tuples.push(`($${base + 1}, $${base + 2}, $${base + 3}::jsonb, NOW())`);
-      values.push(WORKSPACE_KEY, r.id, JSON.stringify(r.payload));
-    }
-
-    await client.query(
-      `INSERT INTO ${tableRef(schemaName, 'pll_records')}
-         (workspace_key, id, payload, updated_at)
-       VALUES ${tuples.join(', ')}`,
-      values
-    );
-  }
-
-  await upsertSetting(
-    client,
-    schemaName,
-    'pll_meta',
-    {
-      isSamplePll: Boolean(payload.isSamplePll),
-      fileName: typeof payload.fileName === 'string' ? payload.fileName : null,
-    },
-    updatedBy
-  );
-
-  return cleaned.length;
-}
-
 export async function saveSharedSection(
   section: LakebaseSection,
   data: Record<string, unknown>,
@@ -1021,8 +917,6 @@ export async function saveSharedSection(
       rowCount = await saveLimitsInTx(client, schemaName, data, actor);
     } else if (section === 'remarks') {
       rowCount = await saveRemarksInTx(client, schemaName, data, actor);
-    } else if (section === 'pll') {
-      rowCount = await savePllInTx(client, schemaName, data, actor);
     } else {
       throw new LakebaseError('Unknown dataset section.', 400);
     }
@@ -1048,7 +942,6 @@ export async function saveAllSharedSections(
     market?: Record<string, unknown>;
     limits?: Record<string, unknown>;
     remarks?: Record<string, unknown>;
-    pll?: Record<string, unknown>;
   },
   updatedBy: string
 ): Promise<{ ok: true; updatedAt: string; updatedBy: string; rowCount: number }> {
@@ -1064,7 +957,6 @@ export async function saveAllSharedSections(
     if (data.market) totalRows += await saveMarketInTx(client, schemaName, data.market, actor);
     if (data.limits) totalRows += await saveLimitsInTx(client, schemaName, data.limits, actor);
     if (data.remarks) totalRows += await saveRemarksInTx(client, schemaName, data.remarks, actor);
-    if (data.pll) totalRows += await savePllInTx(client, schemaName, data.pll, actor);
 
     const updatedAt = await writeAudit(client, schemaName, 'all', totalRows, actor);
     await client.query('COMMIT');

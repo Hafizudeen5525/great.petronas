@@ -98,7 +98,7 @@ export const LakebaseSyncCard: React.FC<LakebaseSyncCardProps> = ({
                   (schema <code className="font-mono text-slate-700">{status.schema}</code>)
                 </>
               ) : null}
-              . Saves P&amp;L, Remarks, Spot Prices, FX rates, Risk Limits, and PLL records.
+              . Saves P&amp;L, Remarks, Spot Prices, FX rates, and Risk Limits.
             </p>
             {formattedTime && (
               <p className="text-[11px] text-slate-500 mt-1 tabular-nums">
