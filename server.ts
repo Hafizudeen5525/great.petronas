@@ -15,6 +15,7 @@ import {
   AiServiceError,
   getAiStatusForCaller,
   invokeGovernedAiChat,
+  streamGovernedAiChat,
 } from './server/aiClient.ts';
 import type { AiChatMessageInput } from './server/aiClient.ts';
 
@@ -34,7 +35,7 @@ async function startServer() {
   const port = Number(process.env.DATABRICKS_APP_PORT || process.env.PORT) || 3000;
 
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '15mb' }));
+  app.use(express.json({ limit: '20mb' }));
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
@@ -165,12 +166,13 @@ async function startServer() {
         ? (req.body as {
             message?: unknown;
             history?: unknown;
+            attachments?: unknown;
             currency?: unknown;
             selectedEntity?: unknown;
           })
         : null;
-    if (!body || typeof body.message !== 'string') {
-      res.status(400).json({ error: 'Request must include a text message.' });
+    if (!body || (typeof body.message !== 'string' && !Array.isArray(body.attachments))) {
+      res.status(400).json({ error: 'Request must include a text message or attachment.' });
       return;
     }
 
@@ -178,10 +180,11 @@ async function startServer() {
       const result = await invokeGovernedAiChat({
         auth,
         headers: req.headers as Record<string, string | string[] | undefined>,
-        message: body.message,
+        message: typeof body.message === 'string' ? body.message : '',
         history: Array.isArray(body.history)
           ? (body.history as AiChatMessageInput[])
           : [],
+        attachments: body.attachments,
         currency: typeof body.currency === 'string' ? body.currency : 'USD',
         selectedEntity:
           typeof body.selectedEntity === 'string' ? body.selectedEntity : null,
@@ -195,6 +198,75 @@ async function startServer() {
       res.status(500).json({
         error: 'Unexpected server error while processing AI request.',
       });
+    }
+  });
+
+  app.post('/api/ai/stream', async (req, res) => {
+    const auth = await verifyIncomingAuth(req.headers.authorization);
+    if (!auth.allowed) {
+      res.status(auth.statusCode).json({ error: auth.error || 'Unauthorized' });
+      return;
+    }
+
+    const body =
+      req.body && typeof req.body === 'object'
+        ? (req.body as {
+            message?: unknown;
+            history?: unknown;
+            attachments?: unknown;
+            currency?: unknown;
+            selectedEntity?: unknown;
+          })
+        : null;
+    if (!body || (typeof body.message !== 'string' && !Array.isArray(body.attachments))) {
+      res.status(400).json({ error: 'Request must include a text message or attachment.' });
+      return;
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    const abortController = new AbortController();
+    const onClose = () => {
+      if (!res.writableEnded) abortController.abort();
+    };
+    res.on('close', onClose);
+
+    const writeEvent = (event: string, data: unknown) => {
+      if (res.writableEnded || res.destroyed) return;
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+
+    try {
+      await streamGovernedAiChat({
+        auth,
+        headers: req.headers as Record<string, string | string[] | undefined>,
+        message: typeof body.message === 'string' ? body.message : '',
+        history: Array.isArray(body.history)
+          ? (body.history as AiChatMessageInput[])
+          : [],
+        attachments: body.attachments,
+        currency: typeof body.currency === 'string' ? body.currency : 'USD',
+        selectedEntity:
+          typeof body.selectedEntity === 'string' ? body.selectedEntity : null,
+        signal: abortController.signal,
+        emit: (evt) => writeEvent(evt.event, evt.data),
+      });
+    } catch (err) {
+      if (!abortController.signal.aborted) {
+        const message =
+          err instanceof AiServiceError
+            ? err.message
+            : 'Unexpected server error while streaming AI response.';
+        const statusCode = err instanceof AiServiceError ? err.statusCode : 500;
+        writeEvent('error', { error: message, statusCode });
+      }
+    } finally {
+      res.off('close', onClose);
+      if (!res.writableEnded) res.end();
     }
   });
 
