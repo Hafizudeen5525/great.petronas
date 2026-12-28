@@ -1,4 +1,4 @@
-# Databricks Apps runtime configuration (safe for public GitHub — zero secrets stored here)
+# Databricks Apps runtime configuration
 command:
   - "node"
   - "server.js"
@@ -9,15 +9,14 @@ env:
   # Lakebase Autoscaling endpoint resource key (change "postgres" if your App Resource key has a different name)
   - name: LAKEBASE_ENDPOINT
     valueFrom: postgres
-  # Quoted schema name in Lakebase Postgres. If "great" is your database and "petronas" is your schema, change to "petronas".
+  # Quoted schema name in Lakebase Postgres
   - name: LAKEBASE_SCHEMA
     value: "great.petronas"
-  # Approved Databricks Unity AI Gateway model or Model Serving endpoint (no secrets, no external public AI)
-  # Set DATABRICKS_AI_ENDPOINT via Databricks App settings or uncomment and fill with your approved endpoint name:
-  # - name: DATABRICKS_AI_ENDPOINT
-  #   valueFrom: serving-endpoint
-  # - name: DATABRICKS_AI_MODE
-  #   value: "serving"   # "serving" or "gateway"
+  # Approved Databricks Unity AI Gateway model or Model Serving endpoint
+   - name: DATABRICKS_AI_ENDPOINT
+    valueFrom: model
+  - name: DATABRICKS_AI_MODE
+    value: "gateway"
   # Conservative usage & spending controls (all optional — defaults applied in server code)
   - name: AI_RATE_LIMIT_PER_USER_PER_MIN
     value: "10"
