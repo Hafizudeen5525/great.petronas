@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MotionConfig, motion, AnimatePresence } from 'motion/react';
 import {
   LayoutDashboard,
@@ -92,6 +92,16 @@ import {
 } from './components/FormattedRemarkEditor';
 import { sanitizeRemarkHtml } from './utils/remarkFormatting';
 import { useEntraAuth } from './components/AuthGate';
+import {
+  LakebaseSection,
+  LakebaseStatus,
+  SharedDatasetResponse,
+  fetchLakebaseStatus,
+  loadLakebaseDataset,
+  saveAllLakebaseSections,
+  saveLakebaseSection,
+} from './utils/lakebaseApi';
+import type { LakebaseSyncState } from './components/LakebaseSyncCard';
 
 type ActiveTab = 'dashboard' | 'pll-deep-dive' | 'data-input';
 
@@ -372,6 +382,296 @@ export default function App() {
       // ignore
     }
   }, [customRemarks]);
+
+  // --- Lakebase Autoscaling Postgres (Shared Team Dataset) ---
+  const [lakebaseStatus, setLakebaseStatus] = useState<LakebaseStatus | null>(null);
+  const [lakebaseSyncState, setLakebaseSyncState] =
+    useState<LakebaseSyncState>('checking');
+  const [lakebaseLastSavedAt, setLakebaseLastSavedAt] = useState<string | null>(null);
+  const [lakebaseLastSavedBy, setLakebaseLastSavedBy] = useState<string | null>(null);
+  const [lakebaseError, setLakebaseError] = useState<string | null>(null);
+  const [lakebaseBusy, setLakebaseBusy] = useState(false);
+
+  const lakebaseReadyRef = useRef(false);
+  const lastSavedSigRef = useRef<Partial<Record<LakebaseSection, string>>>({});
+  const saveTimersRef = useRef<Partial<Record<LakebaseSection, number>>>({});
+
+  const applyLakebaseDataset = useCallback((dataset: SharedDatasetResponse) => {
+    if (dataset.pnl) {
+      lastSavedSigRef.current.pnl = JSON.stringify({
+        records: dataset.pnl.records,
+        isSampleData: dataset.pnl.isSampleData,
+        fileName: dataset.pnl.fileName,
+      });
+      setRecords(dataset.pnl.records);
+      setIsSampleData(dataset.pnl.isSampleData);
+      setFileName(dataset.pnl.fileName);
+    }
+    if (dataset.market) {
+      lastSavedSigRef.current.market = JSON.stringify(dataset.market);
+      if (dataset.market.priceColumns.length > 0) {
+        setPriceColumns(dataset.market.priceColumns);
+      }
+      if (dataset.market.priceRows.length > 0) {
+        setPriceRows(dataset.market.priceRows);
+      }
+      if (dataset.market.historicalFxRows.length > 0) {
+        setHistoricalFxRows(dataset.market.historicalFxRows);
+      }
+      if (dataset.market.fxRates) {
+        setFxRates({
+          USD: 1,
+          MYR:
+            typeof dataset.market.fxRates.MYR === 'number' && dataset.market.fxRates.MYR > 0
+              ? dataset.market.fxRates.MYR
+              : DEFAULT_FX_RATES.MYR,
+          CAD:
+            typeof dataset.market.fxRates.CAD === 'number' && dataset.market.fxRates.CAD > 0
+              ? dataset.market.fxRates.CAD
+              : DEFAULT_FX_RATES.CAD,
+        });
+      }
+    }
+    if (dataset.limits) {
+      lastSavedSigRef.current.limits = JSON.stringify(dataset.limits);
+      setEntityLimits({ ...DEFAULT_ENTITY_MDD_LIMITS, ...dataset.limits.entityLimits });
+      setEntityLimitUnits(dataset.limits.entityLimitUnits ?? {});
+      setGroupLimitMode(dataset.limits.groupLimitMode ?? 'sum');
+      if (dataset.limits.customGroupLimit > 0) {
+        setCustomGroupLimit(dataset.limits.customGroupLimit);
+      }
+      setCustomGroupLimitUnit(dataset.limits.customGroupLimitUnit ?? 'USD');
+      if (dataset.limits.gerlMyr > 0) {
+        setGerlMyr(dataset.limits.gerlMyr);
+      }
+    }
+    if (dataset.remarks) {
+      lastSavedSigRef.current.remarks = JSON.stringify(dataset.remarks);
+      setCustomRemarks(dataset.remarks.customRemarks ?? {});
+    }
+    if (dataset.pll) {
+      lastSavedSigRef.current.pll = JSON.stringify({
+        records: dataset.pll.records,
+        isSamplePll: dataset.pll.isSamplePll,
+        fileName: dataset.pll.fileName,
+      });
+      setPllRecords(dataset.pll.records);
+      setIsSamplePll(dataset.pll.isSamplePll);
+      setPllFileName(dataset.pll.fileName);
+    }
+    setLakebaseLastSavedAt(dataset.lastUpdatedAt);
+    setLakebaseLastSavedBy(dataset.lastUpdatedBy);
+  }, []);
+
+  const hydrateFromLakebase = useCallback(async () => {
+    setLakebaseBusy(true);
+    setLakebaseError(null);
+    try {
+      const status = await fetchLakebaseStatus();
+      setLakebaseStatus(status);
+      if (!status.connected) {
+        lakebaseReadyRef.current = false;
+        setLakebaseSyncState(status.configured ? 'error' : 'unconfigured');
+        setLakebaseError(status.error ?? null);
+        return;
+      }
+
+      const dataset = await loadLakebaseDataset();
+      if (dataset.hasData) {
+        applyLakebaseDataset(dataset);
+      } else {
+        setLakebaseLastSavedAt(null);
+        setLakebaseLastSavedBy(null);
+      }
+      // Snapshot current local values as baseline when DB is empty so initial mount doesn't spam writes
+      if (!dataset.hasData) {
+        lastSavedSigRef.current = {
+          pnl: JSON.stringify({ records, isSampleData, fileName }),
+          market: JSON.stringify({ priceColumns, priceRows, historicalFxRows, fxRates }),
+          limits: JSON.stringify({
+            entityLimits,
+            entityLimitUnits,
+            groupLimitMode,
+            customGroupLimit,
+            customGroupLimitUnit,
+            gerlMyr,
+          }),
+          remarks: JSON.stringify({ customRemarks }),
+          pll: JSON.stringify({ records: pllRecords, isSamplePll, fileName: pllFileName }),
+        };
+      }
+      lakebaseReadyRef.current = true;
+      setLakebaseSyncState('connected');
+    } catch (err) {
+      lakebaseReadyRef.current = false;
+      setLakebaseSyncState('error');
+      setLakebaseError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to load shared team dataset from Lakebase.'
+      );
+    } finally {
+      setLakebaseBusy(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [applyLakebaseDataset]);
+
+  useEffect(() => {
+    void hydrateFromLakebase();
+    const timers = saveTimersRef.current;
+    return () => {
+      Object.values(timers).forEach((t) => {
+        if (t !== undefined) window.clearTimeout(t);
+      });
+    };
+  }, [hydrateFromLakebase, auth.isAuthenticated]);
+
+  const scheduleLakebaseSave = useCallback(
+    <K extends LakebaseSection>(
+      section: K,
+      payload: Parameters<typeof saveLakebaseSection<K>>[1]
+    ) => {
+      if (!lakebaseReadyRef.current) return;
+      const sig = JSON.stringify(payload);
+      if (lastSavedSigRef.current[section] === sig) return;
+
+      const prevTimer = saveTimersRef.current[section];
+      if (prevTimer !== undefined) {
+        window.clearTimeout(prevTimer);
+      }
+
+      saveTimersRef.current[section] = window.setTimeout(() => {
+        setLakebaseSyncState('saving');
+        setLakebaseError(null);
+        void saveLakebaseSection(section, payload)
+          .then((res) => {
+            lastSavedSigRef.current[section] = sig;
+            setLakebaseLastSavedAt(res.updatedAt);
+            setLakebaseLastSavedBy(res.updatedBy);
+            setLakebaseSyncState('connected');
+            setLakebaseStatus((prev) =>
+              prev ? { ...prev, hasData: true, connected: true } : prev
+            );
+          })
+          .catch((err) => {
+            setLakebaseSyncState('error');
+            setLakebaseError(
+              err instanceof Error
+                ? err.message
+                : `Failed to save ${section} to Lakebase.`
+            );
+          });
+      }, 1200);
+    },
+    []
+  );
+
+  useEffect(() => {
+    scheduleLakebaseSave('pnl', { records, isSampleData, fileName });
+  }, [records, isSampleData, fileName, scheduleLakebaseSave]);
+
+  useEffect(() => {
+    scheduleLakebaseSave('market', {
+      priceColumns,
+      priceRows,
+      historicalFxRows,
+      fxRates,
+    });
+  }, [priceColumns, priceRows, historicalFxRows, fxRates, scheduleLakebaseSave]);
+
+  useEffect(() => {
+    scheduleLakebaseSave('limits', {
+      entityLimits,
+      entityLimitUnits,
+      groupLimitMode,
+      customGroupLimit,
+      customGroupLimitUnit,
+      gerlMyr,
+    });
+  }, [
+    entityLimits,
+    entityLimitUnits,
+    groupLimitMode,
+    customGroupLimit,
+    customGroupLimitUnit,
+    gerlMyr,
+    scheduleLakebaseSave,
+  ]);
+
+  useEffect(() => {
+    scheduleLakebaseSave('remarks', { customRemarks });
+  }, [customRemarks, scheduleLakebaseSave]);
+
+  useEffect(() => {
+    scheduleLakebaseSave('pll', {
+      records: pllRecords,
+      isSamplePll,
+      fileName: pllFileName,
+    });
+  }, [pllRecords, isSamplePll, pllFileName, scheduleLakebaseSave]);
+
+  const handlePushAllToLakebase = useCallback(async () => {
+    setLakebaseBusy(true);
+    setLakebaseSyncState('saving');
+    setLakebaseError(null);
+    const snapshot = {
+      pnl: { records, isSampleData, fileName },
+      market: { priceColumns, priceRows, historicalFxRows, fxRates },
+      limits: {
+        entityLimits,
+        entityLimitUnits,
+        groupLimitMode,
+        customGroupLimit,
+        customGroupLimitUnit,
+        gerlMyr,
+      },
+      remarks: { customRemarks },
+      pll: { records: pllRecords, isSamplePll, fileName: pllFileName },
+    };
+    try {
+      const res = await saveAllLakebaseSections(snapshot);
+      lastSavedSigRef.current = {
+        pnl: JSON.stringify(snapshot.pnl),
+        market: JSON.stringify(snapshot.market),
+        limits: JSON.stringify(snapshot.limits),
+        remarks: JSON.stringify(snapshot.remarks),
+        pll: JSON.stringify(snapshot.pll),
+      };
+      setLakebaseLastSavedAt(res.updatedAt);
+      setLakebaseLastSavedBy(res.updatedBy);
+      setLakebaseSyncState('connected');
+      setLakebaseStatus((prev) =>
+        prev ? { ...prev, hasData: true, connected: true } : prev
+      );
+    } catch (err) {
+      setLakebaseSyncState('error');
+      setLakebaseError(
+        err instanceof Error
+          ? err.message
+          : 'Failed to save workspace snapshot to Lakebase.'
+      );
+    } finally {
+      setLakebaseBusy(false);
+    }
+  }, [
+    records,
+    isSampleData,
+    fileName,
+    priceColumns,
+    priceRows,
+    historicalFxRows,
+    fxRates,
+    entityLimits,
+    entityLimitUnits,
+    groupLimitMode,
+    customGroupLimit,
+    customGroupLimitUnit,
+    gerlMyr,
+    customRemarks,
+    pllRecords,
+    isSamplePll,
+    pllFileName,
+  ]);
 
   useEffect(() => {
     setIsEditingRemark(false);
@@ -1832,6 +2132,20 @@ export default function App() {
                     onNavigateDashboard={() => setActiveTab('dashboard')}
                     requestedSection={dataInputTarget}
                     onDatabricksSynced={handleDatabricksSynced}
+                    lakebase={{
+                      status: lakebaseStatus,
+                      syncState: lakebaseSyncState,
+                      lastSavedAt: lakebaseLastSavedAt,
+                      lastSavedBy: lakebaseLastSavedBy,
+                      errorMessage: lakebaseError,
+                      onPullLatest: () => {
+                        void hydrateFromLakebase();
+                      },
+                      onPushCurrent: () => {
+                        void handlePushAllToLakebase();
+                      },
+                      busy: lakebaseBusy,
+                    }}
                   />
                 </motion.div>
               ) : activeTab === 'pll-deep-dive' ? (

@@ -6,9 +6,15 @@ command:
 env:
   - name: NODE_ENV
     value: "production"
-  # Configure the variables below via Databricks Apps UI / Secrets (never commit real values):
-  # - name: DATABRICKS_HOST
-  #   value: "<your-workspace>.cloud.databricks.com"
+  # Lakebase Autoscaling endpoint resource key (change "postgres" if your App Resource key has a different name)
+  - name: LAKEBASE_ENDPOINT
+    valueFrom: postgres
+  # Quoted schema name in Lakebase Postgres. If "great" is your database and "petronas" is your schema, change to "petronas".
+  - name: LAKEBASE_SCHEMA
+    value: "great.petronas"
+  # Note: PGHOST, PGPORT, PGDATABASE, PGUSER, PGSSLMODE, DATABRICKS_HOST,
+  # DATABRICKS_CLIENT_ID, and DATABRICKS_CLIENT_SECRET are auto-injected by Databricks Apps.
+  # Optional SQL Warehouse sync variables can be added via Databricks App secrets:
   # - name: DATABRICKS_HTTP_PATH
   #   value: "/sql/1.0/warehouses/<warehouse-id>"
   # - name: DATABRICKS_TABLE

@@ -8,6 +8,22 @@ import {
   fetchDatabricksConsolidatedPnl,
   getDatabricksStatus,
 } from './server/databricksClient.ts';
+import {
+  LakebaseError,
+  getLakebaseStatus,
+  loadSharedDataset,
+  saveAllSharedSections,
+  saveSharedSection,
+} from './server/lakebaseClient.ts';
+import type { LakebaseSection } from './server/lakebaseClient.ts';
+
+const VALID_SECTIONS = new Set<LakebaseSection>([
+  'pnl',
+  'market',
+  'limits',
+  'remarks',
+  'pll',
+]);
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -18,7 +34,7 @@ async function startServer() {
   const port = Number(process.env.DATABRICKS_APP_PORT || process.env.PORT) || 3000;
 
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '15mb' }));
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
@@ -57,6 +73,106 @@ async function startServer() {
 
   app.get('/api/databricks/pnl', handleDatabricksSync);
   app.post('/api/databricks/sync', handleDatabricksSync);
+
+  // Lakebase Postgres (Shared Team Dataset)
+  app.get('/api/lakebase/status', async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(await getLakebaseStatus());
+  });
+
+  app.get('/api/lakebase/dataset', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const auth = await verifyIncomingAuth(req.headers.authorization);
+    if (!auth.allowed) {
+      res.status(auth.statusCode).json({ error: auth.error || 'Unauthorized' });
+      return;
+    }
+
+    try {
+      const dataset = await loadSharedDataset();
+      res.json(dataset);
+    } catch (err) {
+      if (err instanceof LakebaseError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      res.status(500).json({
+        error: 'Unexpected server error while loading from Lakebase.',
+      });
+    }
+  });
+
+  app.put('/api/lakebase/dataset/:section', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const auth = await verifyIncomingAuth(req.headers.authorization);
+    if (!auth.allowed) {
+      res.status(auth.statusCode).json({ error: auth.error || 'Unauthorized' });
+      return;
+    }
+
+    const sectionParam = req.params.section as LakebaseSection;
+    if (!VALID_SECTIONS.has(sectionParam)) {
+      res.status(400).json({ error: 'Invalid dataset section.' });
+      return;
+    }
+
+    const body =
+      req.body && typeof req.body === 'object'
+        ? (req.body as Record<string, unknown>)
+        : null;
+    if (!body) {
+      res.status(400).json({ error: 'Request body must be a JSON object.' });
+      return;
+    }
+
+    const actor =
+      auth.caller?.preferredUsername || auth.caller?.name || 'team';
+    try {
+      const result = await saveSharedSection(sectionParam, body, actor);
+      res.json(result);
+    } catch (err) {
+      if (err instanceof LakebaseError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      res.status(500).json({
+        error: 'Unexpected server error while saving to Lakebase.',
+      });
+    }
+  });
+
+  app.post('/api/lakebase/dataset/save-all', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const auth = await verifyIncomingAuth(req.headers.authorization);
+    if (!auth.allowed) {
+      res.status(auth.statusCode).json({ error: auth.error || 'Unauthorized' });
+      return;
+    }
+
+    const body =
+      req.body && typeof req.body === 'object'
+        ? (req.body as Record<string, Record<string, unknown>>)
+        : null;
+    if (!body) {
+      res.status(400).json({ error: 'Request body must be a JSON object.' });
+      return;
+    }
+
+    const actor =
+      auth.caller?.preferredUsername || auth.caller?.name || 'team';
+    try {
+      const result = await saveAllSharedSections(body, actor);
+      res.json(result);
+    } catch (err) {
+      if (err instanceof LakebaseError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      res.status(500).json({
+        error: 'Unexpected server error while saving workspace snapshot.',
+      });
+    }
+  });
 
   // Unknown API routes return clean JSON 404 rather than SPA HTML
   app.all('/api/*', (_req, res) => {

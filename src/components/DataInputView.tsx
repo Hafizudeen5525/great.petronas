@@ -44,6 +44,8 @@ import {
 } from '../utils/pnlCalculations';
 import { InfoTip } from './InfoTip';
 import { DatabricksSyncCard } from './DatabricksSyncCard';
+import { LakebaseSyncCard, LakebaseSyncState } from './LakebaseSyncCard';
+import type { LakebaseStatus } from '../utils/lakebaseApi';
 
 type DataWorkspaceTab = 'import' | 'pnl' | 'market' | 'limits';
 type MarketSubTab = 'prices' | 'fx';
@@ -162,6 +164,16 @@ interface DataInputViewProps {
     syncedAt: string;
     rowCount: number;
   }) => void;
+  lakebase?: {
+    status: LakebaseStatus | null;
+    syncState: LakebaseSyncState;
+    lastSavedAt: string | null;
+    lastSavedBy: string | null;
+    errorMessage: string | null;
+    onPullLatest: () => void;
+    onPushCurrent: () => void;
+    busy: boolean;
+  };
 }
 
 /**
@@ -400,6 +412,7 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
   onNavigateDashboard,
   requestedSection,
   onDatabricksSynced,
+  lakebase,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const manualPnlDateRef = useRef<HTMLInputElement>(null);
@@ -1197,6 +1210,18 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
       {/* TAB 1: IMPORT EXCEL & DATABRICKS */}
       {activeWorkspaceTab === 'import' && (
         <div className="space-y-4 sm:space-y-5">
+          {lakebase && (
+            <LakebaseSyncCard
+              status={lakebase.status}
+              syncState={lakebase.syncState}
+              lastSavedAt={lakebase.lastSavedAt}
+              lastSavedBy={lakebase.lastSavedBy}
+              errorMessage={lakebase.errorMessage}
+              onPullLatest={lakebase.onPullLatest}
+              onPushCurrent={lakebase.onPushCurrent}
+              busy={lakebase.busy}
+            />
+          )}
           {onDatabricksSynced && (
             <DatabricksSyncCard onSynced={onDatabricksSynced} />
           )}
