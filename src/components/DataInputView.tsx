@@ -43,7 +43,6 @@ import {
   normalizeCurrencyUnit,
 } from '../utils/pnlCalculations';
 import { InfoTip } from './InfoTip';
-import { DatabricksSyncCard } from './DatabricksSyncCard';
 import { LakebaseSyncCard, LakebaseSyncState } from './LakebaseSyncCard';
 import type { LakebaseStatus } from '../utils/lakebaseApi';
 
@@ -158,12 +157,6 @@ interface DataInputViewProps {
     subTab?: MarketSubTab;
     ts: number;
   } | null;
-  onDatabricksSynced?: (payload: {
-    records: PnlRecord[];
-    warnings: string[];
-    syncedAt: string;
-    rowCount: number;
-  }) => void;
   lakebase?: {
     status: LakebaseStatus | null;
     syncState: LakebaseSyncState;
@@ -411,7 +404,6 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
   onResetToSample,
   onNavigateDashboard,
   requestedSection,
-  onDatabricksSynced,
   lakebase,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -1207,7 +1199,7 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
         </div>
       </div>
 
-      {/* TAB 1: IMPORT EXCEL & DATABRICKS */}
+      {/* TAB 1: LAKEBASE & IMPORT EXCEL */}
       {activeWorkspaceTab === 'import' && (
         <div className="space-y-4 sm:space-y-5">
           {lakebase && (
@@ -1221,9 +1213,6 @@ export const DataInputView: React.FC<DataInputViewProps> = ({
               onPushCurrent={lakebase.onPushCurrent}
               busy={lakebase.busy}
             />
-          )}
-          {onDatabricksSynced && (
-            <DatabricksSyncCard onSynced={onDatabricksSynced} />
           )}
           <section className="bg-white border border-slate-200 rounded-2xl shadow-sm p-4 sm:p-6 space-y-4 sm:space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-4">

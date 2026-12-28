@@ -1451,22 +1451,6 @@ export default function App() {
     }
   };
 
-  const handleDatabricksSynced = (payload: {
-    records: PnlRecord[];
-    warnings: string[];
-    syncedAt: string;
-    rowCount: number;
-  }) => {
-    setParseWarnings(payload.warnings);
-    setParseError(null);
-    if (payload.records.length > 0) {
-      setRecords(payload.records);
-      setIsSampleData(false);
-      setFileName('Databricks SQL Sync');
-      setSelectedEntity(null);
-    }
-  };
-
   const handleUploadPllMasterWorkbook = async (file: File) => {
     try {
       const buffer = await file.arrayBuffer();
@@ -2131,7 +2115,6 @@ export default function App() {
                     onResetToSample={handleResetToSample}
                     onNavigateDashboard={() => setActiveTab('dashboard')}
                     requestedSection={dataInputTarget}
-                    onDatabricksSynced={handleDatabricksSynced}
                     lakebase={{
                       status: lakebaseStatus,
                       syncState: lakebaseSyncState,

@@ -149,7 +149,6 @@ function getLakebaseConfig() {
   const databricksHost = sanitizeDatabricksHost(process.env.DATABRICKS_HOST || '');
   const clientId = (process.env.DATABRICKS_CLIENT_ID || '').trim();
   const clientSecret = (process.env.DATABRICKS_CLIENT_SECRET || '').trim();
-  const databricksToken = (process.env.DATABRICKS_TOKEN || '').trim();
 
   const endpointConfigured =
     Boolean(endpointRaw) && SAFE_ENDPOINT_RE.test(endpointRaw);
@@ -157,7 +156,8 @@ function getLakebaseConfig() {
     Boolean(staticPassword) ||
     (endpointConfigured &&
       Boolean(databricksHost) &&
-      (Boolean(databricksToken) || (Boolean(clientId) && Boolean(clientSecret))));
+      Boolean(clientId) &&
+      Boolean(clientSecret));
 
   const missing: string[] = [];
   if (!host) missing.push('PGHOST');
@@ -166,7 +166,7 @@ function getLakebaseConfig() {
   if (!canMintOAuthToken) {
     if (!endpointConfigured) missing.push('LAKEBASE_ENDPOINT');
     if (!databricksHost) missing.push('DATABRICKS_HOST');
-    if (!databricksToken && (!clientId || !clientSecret)) {
+    if (!clientId || !clientSecret) {
       missing.push('DATABRICKS_CLIENT_ID / DATABRICKS_CLIENT_SECRET');
     }
   }
@@ -183,7 +183,6 @@ function getLakebaseConfig() {
     databricksHost,
     clientId,
     clientSecret,
-    databricksToken,
     configured: missing.length === 0,
     missing,
   };
@@ -197,10 +196,6 @@ let inFlightDbTokenPromise: Promise<string> | null = null;
 async function fetchWorkspaceAccessToken(
   cfg: ReturnType<typeof getLakebaseConfig>
 ): Promise<string> {
-  if (cfg.databricksToken) {
-    return cfg.databricksToken;
-  }
-
   if (cachedWorkspaceToken && cachedWorkspaceToken.expiresAt > Date.now() + 60_000) {
     return cachedWorkspaceToken.token;
   }

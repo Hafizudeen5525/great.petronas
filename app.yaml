@@ -14,10 +14,3 @@ env:
     value: "great.petronas"
   # Note: PGHOST, PGPORT, PGDATABASE, PGUSER, PGSSLMODE, DATABRICKS_HOST,
   # DATABRICKS_CLIENT_ID, and DATABRICKS_CLIENT_SECRET are auto-injected by Databricks Apps.
-  # Optional SQL Warehouse sync variables can be added via Databricks App secrets:
-  # - name: DATABRICKS_HTTP_PATH
-  #   value: "/sql/1.0/warehouses/<warehouse-id>"
-  # - name: DATABRICKS_TABLE
-  #   value: "<catalog>.<schema>.<table>"
-  # - name: DATABRICKS_TOKEN
-  #   valueFrom: "databricks-token-secret"

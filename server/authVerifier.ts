@@ -138,7 +138,7 @@ export async function verifyIncomingAuth(
       allowed: false,
       authEnforced: true,
       statusCode: 401,
-      error: 'Please sign in with Microsoft Entra ID before syncing Databricks data.',
+      error: 'Please sign in with Microsoft Entra ID to access the shared team database.',
     };
   }
 

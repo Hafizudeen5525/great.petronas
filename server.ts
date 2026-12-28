@@ -4,11 +4,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { verifyIncomingAuth } from './server/authVerifier.ts';
 import {
-  DatabricksClientError,
-  fetchDatabricksConsolidatedPnl,
-  getDatabricksStatus,
-} from './server/databricksClient.ts';
-import {
   LakebaseError,
   getLakebaseStatus,
   loadSharedDataset,
@@ -39,40 +34,6 @@ async function startServer() {
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
   });
-
-  app.get('/api/databricks/status', (_req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    res.json(getDatabricksStatus());
-  });
-
-  const handleDatabricksSync = async (
-    req: express.Request,
-    res: express.Response
-  ) => {
-    res.setHeader('Cache-Control', 'no-store');
-
-    const auth = await verifyIncomingAuth(req.headers.authorization);
-    if (!auth.allowed) {
-      res.status(auth.statusCode).json({ error: auth.error || 'Unauthorized' });
-      return;
-    }
-
-    try {
-      const payload = await fetchDatabricksConsolidatedPnl();
-      res.json(payload);
-    } catch (err) {
-      if (err instanceof DatabricksClientError) {
-        res.status(err.statusCode).json({ error: err.message });
-        return;
-      }
-      res.status(500).json({
-        error: 'Unexpected server error while querying Databricks.',
-      });
-    }
-  };
-
-  app.get('/api/databricks/pnl', handleDatabricksSync);
-  app.post('/api/databricks/sync', handleDatabricksSync);
 
   // Lakebase Postgres (Shared Team Dataset)
   app.get('/api/lakebase/status', async (_req, res) => {
