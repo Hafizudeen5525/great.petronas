@@ -101,6 +101,10 @@ import {
 import type { LakebaseSyncState } from './components/LakebaseSyncCard';
 import { AiAssistantDrawer } from './components/AiAssistantDrawer';
 import { EntityDeepDiveView } from './components/EntityDeepDiveView';
+import {
+  MissingDataBanner,
+  detectMissingDataIssues,
+} from './components/MissingDataBanner';
 
 type ActiveTab = 'dashboard' | 'entity-deep-dive' | 'data-input';
 
@@ -1592,6 +1596,29 @@ export default function App() {
     setIsMobileMenuOpen(false);
   }, []);
 
+  const openDataInputTarget = useCallback(
+    (target: { tab: 'import' | 'pnl' | 'market' | 'limits'; subTab?: 'prices' | 'fx' }) => {
+      setDataInputTarget({ ...target, ts: Date.now() });
+      setActiveTab('data-input');
+      setIsMobileMenuOpen(false);
+    },
+    []
+  );
+
+  const dashboardMissingDataIssues = useMemo(
+    () =>
+      detectMissingDataIssues({
+        records,
+        priceColumns,
+        priceRows,
+        historicalFxRows,
+        entityLimits,
+        parseWarnings,
+        scopeEntity: null,
+      }),
+    [records, priceColumns, priceRows, historicalFxRows, entityLimits, parseWarnings]
+  );
+
   const resolvedDeepDiveEntity = useMemo(() => {
     if (deepDiveEntity && entitySummaries.some((s) => s.entity === deepDiveEntity)) {
       return deepDiveEntity;
@@ -2058,6 +2085,8 @@ export default function App() {
                     currency={currency}
                     fxRates={fxRates}
                     historicalFxRows={historicalFxRows}
+                    entityLimits={entityLimits}
+                    onNavigateDataInput={openDataInputTarget}
                     onSelectEntity={(next) => setDeepDiveEntity(next)}
                     onBack={() => setActiveTab('dashboard')}
                   />
@@ -2188,6 +2217,13 @@ export default function App() {
                       </div>
                     </div>
                   </div>
+
+                  {/* Dismissible Missing Data Warning Banner */}
+                  <MissingDataBanner
+                    issues={dashboardMissingDataIssues}
+                    storageKey="great_dismissed_missing_warnings_dashboard_v1"
+                    onNavigate={openDataInputTarget}
+                  />
 
                   <AnimatePresence>
                     {isEditingLimitsInline && (

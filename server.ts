@@ -18,6 +18,16 @@ import {
   streamGovernedAiChat,
 } from './server/aiClient.ts';
 import type { AiChatMessageInput } from './server/aiClient.ts';
+import {
+  PlattsApiError,
+  fetchPlattsCorrections,
+  fetchPlattsCurrent,
+  fetchPlattsHistory,
+  fetchPlattsMetadata,
+  getPlattsStatus,
+  mapPlattsResultsToSpotPrices,
+} from './server/plattsClient.ts';
+import type { PlattsQueryInput } from './server/plattsClient.ts';
 
 const VALID_SECTIONS = new Set<LakebaseSection>([
   'pnl',
@@ -267,6 +277,141 @@ async function startServer() {
     } finally {
       res.off('close', onClose);
       if (!res.writableEnded) res.end();
+    }
+  });
+
+  // S&P Global Energy: Platts Market Data API v3.0 (Server-Side Proxy)
+  app.get('/api/platts/status', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const auth = await verifyIncomingAuth(req.headers.authorization);
+    res.json(getPlattsStatus(auth.allowed));
+  });
+
+  app.get('/api/platts/metadata', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const auth = await verifyIncomingAuth(req.headers.authorization);
+    if (!auth.allowed) {
+      res.status(auth.statusCode).json({ error: auth.error || 'Unauthorized' });
+      return;
+    }
+
+    try {
+      const fields = typeof req.query.field === 'string' ? req.query.field : undefined;
+      const data = await fetchPlattsMetadata(fields);
+      res.json(data);
+    } catch (err) {
+      if (err instanceof PlattsApiError) {
+        res.status(err.statusCode).json({
+          error: err.message,
+          ...(err.correlationId ? { correlationId: err.correlationId } : {}),
+        });
+        return;
+      }
+      res.status(500).json({
+        error: 'Unexpected server error while querying Platts metadata.',
+      });
+    }
+  });
+
+  app.post('/api/platts/current', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const auth = await verifyIncomingAuth(req.headers.authorization);
+    if (!auth.allowed) {
+      res.status(auth.statusCode).json({ error: auth.error || 'Unauthorized' });
+      return;
+    }
+
+    const body =
+      req.body && typeof req.body === 'object'
+        ? (req.body as PlattsQueryInput & { includeSpotPrices?: unknown })
+        : {};
+
+    try {
+      const result = await fetchPlattsCurrent(body);
+      const includeSpotPrices = body.includeSpotPrices !== false;
+      res.json({
+        ...result,
+        ...(includeSpotPrices
+          ? { spotPrices: mapPlattsResultsToSpotPrices(result.results) }
+          : {}),
+      });
+    } catch (err) {
+      if (err instanceof PlattsApiError) {
+        res.status(err.statusCode).json({
+          error: err.message,
+          ...(err.correlationId ? { correlationId: err.correlationId } : {}),
+        });
+        return;
+      }
+      res.status(500).json({
+        error: 'Unexpected server error while fetching current Platts prices.',
+      });
+    }
+  });
+
+  app.post('/api/platts/history', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const auth = await verifyIncomingAuth(req.headers.authorization);
+    if (!auth.allowed) {
+      res.status(auth.statusCode).json({ error: auth.error || 'Unauthorized' });
+      return;
+    }
+
+    const body =
+      req.body && typeof req.body === 'object'
+        ? (req.body as PlattsQueryInput & { includeSpotPrices?: unknown })
+        : {};
+
+    try {
+      const result = await fetchPlattsHistory(body);
+      const includeSpotPrices = body.includeSpotPrices !== false;
+      res.json({
+        ...result,
+        ...(includeSpotPrices
+          ? { spotPrices: mapPlattsResultsToSpotPrices(result.results) }
+          : {}),
+      });
+    } catch (err) {
+      if (err instanceof PlattsApiError) {
+        res.status(err.statusCode).json({
+          error: err.message,
+          ...(err.correlationId ? { correlationId: err.correlationId } : {}),
+        });
+        return;
+      }
+      res.status(500).json({
+        error: 'Unexpected server error while fetching historical Platts prices.',
+      });
+    }
+  });
+
+  app.post('/api/platts/corrections', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const auth = await verifyIncomingAuth(req.headers.authorization);
+    if (!auth.allowed) {
+      res.status(auth.statusCode).json({ error: auth.error || 'Unauthorized' });
+      return;
+    }
+
+    const body =
+      req.body && typeof req.body === 'object'
+        ? (req.body as PlattsQueryInput)
+        : {};
+
+    try {
+      const result = await fetchPlattsCorrections(body);
+      res.json(result);
+    } catch (err) {
+      if (err instanceof PlattsApiError) {
+        res.status(err.statusCode).json({
+          error: err.message,
+          ...(err.correlationId ? { correlationId: err.correlationId } : {}),
+        });
+        return;
+      }
+      res.status(500).json({
+        error: 'Unexpected server error while fetching Platts corrections.',
+      });
     }
   });
 

@@ -33,6 +33,10 @@ import {
 import { MddSpeedometer } from './MddSpeedometer';
 import { EntityLedgerTable } from './EntityLedgerTable';
 import { InfoTip } from './InfoTip';
+import {
+  MissingDataBanner,
+  detectMissingDataIssues,
+} from './MissingDataBanner';
 
 interface EntityDeepDiveViewProps {
   entity: string;
@@ -41,6 +45,11 @@ interface EntityDeepDiveViewProps {
   currency: CurrencyCode;
   fxRates: FxRates;
   historicalFxRows: HistoricalFxRow[];
+  entityLimits?: Record<string, number>;
+  onNavigateDataInput?: (target: {
+    tab: 'import' | 'pnl' | 'market' | 'limits';
+    subTab?: 'prices' | 'fx';
+  }) => void;
   onSelectEntity: (entity: string) => void;
   onBack: () => void;
 }
@@ -231,6 +240,8 @@ export const EntityDeepDiveView: React.FC<EntityDeepDiveViewProps> = ({
   currency,
   fxRates,
   historicalFxRows,
+  entityLimits = {},
+  onNavigateDataInput,
   onSelectEntity,
   onBack,
 }) => {
@@ -461,11 +472,30 @@ export const EntityDeepDiveView: React.FC<EntityDeepDiveViewProps> = ({
   const realizedDash = (ruSplit.realizedShare / 100) * donutC;
   const unrealizedDash = donutC - realizedDash;
 
+  const entityMissingIssues = useMemo(
+    () =>
+      detectMissingDataIssues({
+        records,
+        priceColumns: [],
+        priceRows: [],
+        historicalFxRows,
+        entityLimits,
+        scopeEntity: entity,
+      }),
+    [records, historicalFxRows, entityLimits, entity]
+  );
+
   const activeHoverPt =
     hoverDayIdx !== null && trendChart ? trendChart.pts[hoverDayIdx] : null;
 
   return (
     <div className="space-y-5">
+      <MissingDataBanner
+        compact
+        issues={entityMissingIssues}
+        storageKey={`great_dismissed_missing_warnings_${entity}_v1`}
+        onNavigate={onNavigateDataInput}
+      />
       {/* Top Navigation & Entity Switcher */}
       <div className="bg-white border border-slate-200 rounded-2xl shadow-sm p-4 sm:p-5 space-y-3.5">
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">

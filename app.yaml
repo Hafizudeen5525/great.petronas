@@ -26,5 +26,18 @@ env:
     value: "500000"
   - name: AI_MAX_OUTPUT_TOKENS
     value: "3000"
+  # Optional S&P Global Energy: Platts Market Data API v3.0 (bind via Databricks Secrets / App Resources)
+  # - name: PLATTS_API_USERNAME
+  #   valueFrom: platts-username
+  # - name: PLATTS_API_PASSWORD
+  #   valueFrom: platts-password
+  # - name: PLATTS_API_APPKEY
+  #   valueFrom: platts-appkey
+  # - name: PLATTS_DEFAULT_SYMBOLS
+  #   value: ""
+  # - name: PLATTS_BASE_URL
+  #   value: "https://api.ci.spglobal.com/market-data"
+  # - name: PLATTS_AUTH_URL
+  #   value: "https://api.ci.spglobal.com/auth/api"
   # Note: PGHOST, PGPORT, PGDATABASE, PGUSER, PGSSLMODE, DATABRICKS_HOST,
   # DATABRICKS_CLIENT_ID, and DATABRICKS_CLIENT_SECRET are auto-injected by Databricks Apps.
