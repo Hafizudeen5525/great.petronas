@@ -239,32 +239,18 @@ export const HistoricalPnlCharts: React.FC<HistoricalPnlChartsProps> = ({
   const preservationGeometry = useMemo(() => {
     if (series.length === 0) return null;
 
-    const safeLimit = Math.max(0, mddLimit);
     const mtmVals = series.map((d) => d.value);
-    const peakVals = series.map((d) => d.runningPeak);
-    const breachVals = series.map((d) => d.runningPeak - safeLimit);
-
-    let minVal = Math.min(...mtmVals, ...breachVals);
-    let maxVal = Math.max(...mtmVals, ...peakVals);
-    const baseSpan = maxVal - minVal || Math.abs(maxVal) * 0.1 || 1_000_000;
-
-    const maxLossLevel = -safeLimit;
-    const includeMaxLossOnAxis =
-      safeLimit > 0 && minVal - maxLossLevel <= baseSpan * 0.85;
-
-    if (includeMaxLossOnAxis) {
-      minVal = Math.min(minVal, maxLossLevel);
-    }
+    let minVal = Math.min(...mtmVals);
+    let maxVal = Math.max(...mtmVals);
 
     if (minVal === maxVal) {
       const pad = Math.abs(minVal) * 0.08 || 1_000_000;
       minVal -= pad;
       maxVal += pad;
     } else {
-      const padTop = (maxVal - minVal) * 0.14;
-      const padBottom = (maxVal - minVal) * (includeMaxLossOnAxis ? 0.1 : 0.15);
-      minVal -= padBottom;
-      maxVal += padTop;
+      const span = maxVal - minVal;
+      minVal -= span * 0.14;
+      maxVal += span * 0.14;
     }
 
     const getX = (index: number) => {
@@ -277,61 +263,15 @@ export const HistoricalPnlCharts: React.FC<HistoricalPnlChartsProps> = ({
       return PAD_TOP + presPlotHeight - ratio * presPlotHeight;
     };
 
-    const points = series.map((d, i) => {
-      const breachLevel = d.runningPeak - safeLimit;
-      return {
-        x: getX(i),
-        y: getY(d.value),
-        peakY: getY(d.runningPeak),
-        breachY: getY(breachLevel),
-        breachLevel,
-        buffer: d.value - breachLevel,
-        isBreached: safeLimit > 0 && d.value < breachLevel,
-        data: d,
-      };
-    });
+    const points = series.map((d, i) => ({
+      x: getX(i),
+      y: getY(d.value),
+      data: d,
+    }));
 
     const mtmPath = points
       .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(2)} ${p.y.toFixed(2)}`)
       .join(' ');
-
-    const breachPath = points
-      .map(
-        (p, i) =>
-          `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(2)} ${p.breachY.toFixed(2)}`
-      )
-      .join(' ');
-
-    const peakPath = points
-      .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(2)} ${p.peakY.toFixed(2)}`)
-      .join(' ');
-
-    let preservationAreaPath = '';
-    if (points.length === 1) {
-      const p = points[0];
-      const hw = 26;
-      preservationAreaPath = `M ${(p.x - hw).toFixed(2)} ${p.peakY.toFixed(
-        2
-      )} L ${(p.x + hw).toFixed(2)} ${p.peakY.toFixed(2)} L ${(p.x + hw).toFixed(
-        2
-      )} ${p.breachY.toFixed(2)} L ${(p.x - hw).toFixed(2)} ${p.breachY.toFixed(
-        2
-      )} Z`;
-    } else if (points.length > 1) {
-      const upper = points
-        .map(
-          (p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(2)} ${p.peakY.toFixed(2)}`
-        )
-        .join(' ');
-      const lower = points
-        .slice()
-        .reverse()
-        .map((p) => `L ${p.x.toFixed(2)} ${p.breachY.toFixed(2)}`)
-        .join(' ');
-      preservationAreaPath = `${upper} ${lower} Z`;
-    }
-
-    const maxLossY = includeMaxLossOnAxis ? getY(maxLossLevel) : null;
 
     const yTicks = [0, 0.25, 0.5, 0.75, 1].map((t) => {
       const val = minVal + t * (maxVal - minVal);
@@ -355,16 +295,10 @@ export const HistoricalPnlCharts: React.FC<HistoricalPnlChartsProps> = ({
     return {
       points,
       mtmPath,
-      breachPath,
-      peakPath,
-      preservationAreaPath,
-      maxLossLevel,
-      maxLossY,
-      includeMaxLossOnAxis,
       yTicks,
       xLabelIndices,
     };
-  }, [series, mddLimit, plotWidth, presPlotHeight, currency]);
+  }, [series, plotWidth, presPlotHeight, currency]);
 
   const updateHoverFromClientX = (clientX: number) => {
     if (!containerRef.current || series.length === 0) return;
@@ -421,7 +355,7 @@ export const HistoricalPnlCharts: React.FC<HistoricalPnlChartsProps> = ({
           <div className="flex items-center gap-2 flex-wrap">
             <h2 className="text-base font-bold text-slate-800 tracking-tight">
               {chartView === 'preservation'
-                ? 'MDD Hard Limit & Profit Preservation'
+                ? 'P&L Trend'
                 : 'Historical P&L & Drawdown'}
             </h2>
             <span className="text-slate-300" aria-hidden="true">
@@ -431,7 +365,7 @@ export const HistoricalPnlCharts: React.FC<HistoricalPnlChartsProps> = ({
             <InfoTip
               text={
                 chartView === 'preservation'
-                  ? 'Tracks daily MTM against the trailing Profit Preservation Area (High-Water Mark down to MDD Breach Point = Peak minus Limit). Switch to Drawdown Split to inspect standalone drawdown curves.'
+                  ? 'Daily EOD P&L line chart for the selected scope. Hover any point to inspect realized/unrealized split, daily change, and drawdown.'
                   : 'Tracks daily EOD P&L against its running high-water mark and shows the peak-to-trough drawdown curve below. Hover to inspect daily figures.'
               }
             />
@@ -449,7 +383,7 @@ export const HistoricalPnlCharts: React.FC<HistoricalPnlChartsProps> = ({
               <span aria-hidden="true">·</span>
               <span>
                 MDD Reached:{' '}
-                <strong className="font-semibold text-red-600">
+                <strong className="font-semibold text-slate-950">
                   {maxDdPoint.dateLabel}
                 </strong>{' '}
                 ({formatCurrency(maxDdPoint.drawdownAmount, true, currency, UNIT_FX_RATES)} /{' '}
@@ -620,34 +554,6 @@ export const HistoricalPnlCharts: React.FC<HistoricalPnlChartsProps> = ({
                     </div>
                   )}
 
-                  {chartView === 'preservation' && activePresPoint && (
-                    <>
-                      <div className="flex items-center justify-between pt-1.5 border-t border-slate-800">
-                        <span className="text-slate-300">High-Water Mark</span>
-                        <span className="font-semibold text-emerald-300">
-                          {formatCurrency(activePresPoint.data.runningPeak, true, currency, UNIT_FX_RATES)}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <span className="text-slate-300">MDD breach point</span>
-                        <span className="font-semibold text-red-400">
-                          {formatCurrency(activePresPoint.breachLevel, true, currency, UNIT_FX_RATES)}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <span className="text-slate-300">Buffer to Breach</span>
-                        <span
-                          className={`font-bold ${
-                            activePresPoint.isBreached ? 'text-red-400' : 'text-[#2EC4B6]'
-                          }`}
-                        >
-                          {formatCurrency(activePresPoint.buffer, true, currency, UNIT_FX_RATES)}
-                          {activePresPoint.isBreached ? ' (BREACH)' : ''}
-                        </span>
-                      </div>
-                    </>
-                  )}
-
                   <div className="flex items-center justify-between pt-1.5 border-t border-slate-800">
                     <span className="text-slate-300">DoD Change</span>
                     <span
@@ -693,25 +599,8 @@ export const HistoricalPnlCharts: React.FC<HistoricalPnlChartsProps> = ({
                 viewBox={`0 0 ${CHART_WIDTH} ${PRES_HEIGHT}`}
                 className="w-full h-auto overflow-visible"
                 role="img"
-                aria-label={`MDD hard limit and profit preservation chart for ${scopeLabel}`}
+                aria-label={`P&L line chart for ${scopeLabel}`}
               >
-                <defs>
-                  <linearGradient id="profitPresGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#10B981" stopOpacity="0.22" />
-                    <stop offset="100%" stopColor="#00A19C" stopOpacity="0.11" />
-                  </linearGradient>
-                  <marker
-                    id="mddLimitArrowHead"
-                    markerWidth="7"
-                    markerHeight="7"
-                    refX="3.5"
-                    refY="3.5"
-                    orient="auto"
-                  >
-                    <path d="M 0 0 L 7 3.5 L 0 7 z" fill="#991B1B" />
-                  </marker>
-                </defs>
-
                 {/* Horizontal Gridlines & Y-Axis Ticks */}
                 {preservationGeometry.yTicks.map((tick, idx) => (
                   <g key={idx}>
@@ -734,81 +623,7 @@ export const HistoricalPnlCharts: React.FC<HistoricalPnlChartsProps> = ({
                   </g>
                 ))}
 
-                {/* Shaded Profit Preservation Area (High-Water Mark down to MDD Breach Point) */}
-                {preservationGeometry.preservationAreaPath && (
-                  <motion.path
-                    d={preservationGeometry.preservationAreaPath}
-                    fill="url(#profitPresGrad)"
-                    initial={false}
-                    animate={{ d: preservationGeometry.preservationAreaPath }}
-                    transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
-                  />
-                )}
-
-                {/* Subtle upper boundary of Profit Preservation Area (Running Peak) */}
-                <motion.path
-                  d={preservationGeometry.peakPath}
-                  fill="none"
-                  stroke="#10B981"
-                  strokeOpacity="0.45"
-                  strokeWidth="1.25"
-                  initial={false}
-                  animate={{ d: preservationGeometry.peakPath }}
-                  transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
-                />
-
-                {/* Max Loss Breach Point Line (Amber) */}
-                {mddLimit > 0 && (
-                  preservationGeometry.maxLossY !== null ? (
-                    <line
-                      x1={PAD_LEFT}
-                      x2={CHART_WIDTH - PAD_RIGHT}
-                      y1={preservationGeometry.maxLossY}
-                      y2={preservationGeometry.maxLossY}
-                      stroke="#F59E0B"
-                      strokeWidth="1.75"
-                    />
-                  ) : (
-                    <g>
-                      <line
-                        x1={PAD_LEFT}
-                        x2={CHART_WIDTH - PAD_RIGHT}
-                        y1={PAD_TOP + presPlotHeight}
-                        y2={PAD_TOP + presPlotHeight}
-                        stroke="#F59E0B"
-                        strokeWidth="1.5"
-                        strokeDasharray="6 4"
-                      />
-                      <text
-                        x={CHART_WIDTH - PAD_RIGHT}
-                        y={PAD_TOP + presPlotHeight - 6}
-                        textAnchor="end"
-                        className="fill-amber-700 text-[10.5px] font-semibold tabular-nums"
-                        style={{
-                          paintOrder: 'stroke',
-                          stroke: '#FFFFFF',
-                          strokeWidth: 3,
-                        }}
-                      >
-                        Max loss breach point: {formatCurrency(preservationGeometry.maxLossLevel, true, currency, UNIT_FX_RATES)}
-                      </text>
-                    </g>
-                  )
-                )}
-
-                {/* MDD Breach Point Line (Red: Running Peak - MDD Limit) */}
-                <motion.path
-                  d={preservationGeometry.breachPath}
-                  fill="none"
-                  stroke="#DC2626"
-                  strokeWidth="2"
-                  strokeLinejoin="round"
-                  initial={false}
-                  animate={{ d: preservationGeometry.breachPath }}
-                  transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
-                />
-
-                {/* MTM Line (Blue) */}
+                {/* P&L Line Only */}
                 <motion.path
                   d={preservationGeometry.mtmPath}
                   fill="none"
@@ -821,47 +636,14 @@ export const HistoricalPnlCharts: React.FC<HistoricalPnlChartsProps> = ({
                   transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
                 />
 
-                {/* Peak Dot + Downward MDD Limit Buffer Arrow */}
+                {/* Peak Value Marker */}
                 {presPeakPoint && (
                   <g>
-                    {mddLimit > 0 && presPeakPoint.breachY - presPeakPoint.peakY > 18 && (
-                      <>
-                        <line
-                          x1={presPeakPoint.x}
-                          x2={presPeakPoint.x}
-                          y1={presPeakPoint.peakY + 6}
-                          y2={presPeakPoint.breachY - 5}
-                          stroke="#991B1B"
-                          strokeWidth="1.6"
-                          markerEnd="url(#mddLimitArrowHead)"
-                        />
-                        <text
-                          x={
-                            presPeakPoint.x > CHART_WIDTH - 170
-                              ? presPeakPoint.x - 8
-                              : presPeakPoint.x + 8
-                          }
-                          y={(presPeakPoint.peakY + presPeakPoint.breachY) / 2 + 4}
-                          textAnchor={
-                            presPeakPoint.x > CHART_WIDTH - 170 ? 'end' : 'start'
-                          }
-                          className="fill-red-900 text-[11px] font-semibold tabular-nums"
-                          style={{
-                            paintOrder: 'stroke',
-                            stroke: '#FFFFFF',
-                            strokeWidth: 4,
-                          }}
-                        >
-                          {limitLabelPrefix}: {formatCurrency(mddLimit, true, currency, UNIT_FX_RATES)}
-                        </text>
-                      </>
-                    )}
-
                     <circle
                       cx={presPeakPoint.x}
                       cy={presPeakPoint.y}
                       r="5"
-                      fill="#16A34A"
+                      fill="#1D5B9B"
                       stroke="#FFFFFF"
                       strokeWidth="2"
                     />
@@ -904,7 +686,7 @@ export const HistoricalPnlCharts: React.FC<HistoricalPnlChartsProps> = ({
                   );
                 })}
 
-                {/* Interactive Crosshair & Dots */}
+                {/* Interactive Crosshair & Dot */}
                 {activePresPoint && (
                   <g>
                     <line
@@ -918,14 +700,6 @@ export const HistoricalPnlCharts: React.FC<HistoricalPnlChartsProps> = ({
                     />
                     <circle
                       cx={activePresPoint.x}
-                      cy={activePresPoint.breachY}
-                      r="4"
-                      fill="#FFFFFF"
-                      stroke="#DC2626"
-                      strokeWidth="2"
-                    />
-                    <circle
-                      cx={activePresPoint.x}
                       cy={activePresPoint.y}
                       r="5.5"
                       fill="#FFFFFF"
@@ -936,23 +710,11 @@ export const HistoricalPnlCharts: React.FC<HistoricalPnlChartsProps> = ({
                 )}
               </svg>
 
-              {/* Bottom Legend matching Reference Slide */}
-              <div className="mt-2 pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-xs text-slate-700">
+              {/* Clean Legend */}
+              <div className="mt-2 pt-2.5 border-t border-slate-100 flex items-center justify-center gap-6 text-xs text-slate-700">
                 <span className="inline-flex items-center gap-2 font-medium">
                   <span className="w-5 h-0.5 bg-[#1D5B9B] inline-block rounded-full" />
-                  MTM
-                </span>
-                <span className="inline-flex items-center gap-2 font-medium">
-                  <span className="w-5 h-0.5 bg-red-600 inline-block rounded-full" />
-                  MDD breach point
-                </span>
-                <span className="inline-flex items-center gap-2 font-medium">
-                  <span className="w-4 h-3 bg-emerald-500/20 border border-emerald-500/50 inline-block rounded-xs" />
-                  Profit Preservation Area
-                </span>
-                <span className="inline-flex items-center gap-2 font-medium">
-                  <span className="w-5 h-0.5 bg-amber-500 inline-block rounded-full" />
-                  Max loss breach point
+                  P&amp;L ({statusFilter === 'ALL' ? 'Total' : statusFilter})
                 </span>
               </div>
             </>
@@ -1188,7 +950,7 @@ export const HistoricalPnlCharts: React.FC<HistoricalPnlChartsProps> = ({
                             ? 'start'
                             : 'middle'
                       }
-                      className="fill-red-600 text-[11px] font-semibold tabular-nums"
+                      className="fill-slate-950 text-[11px] font-semibold tabular-nums"
                     >
                       MDD: {troughSvgPoint.data.dateLabel}
                     </text>
@@ -1278,18 +1040,6 @@ export const HistoricalPnlCharts: React.FC<HistoricalPnlChartsProps> = ({
                     {formatCurrency(Math.abs(activeHoverData.data.drawdownAmount), true, currency, UNIT_FX_RATES)}
                   </span>
                 </div>
-                {chartView === 'preservation' && activePresPoint && (
-                  <div className="flex justify-between gap-1">
-                    <span className="text-slate-400">Buffer</span>
-                    <span
-                      className={`font-semibold ${
-                        activePresPoint.isBreached ? 'text-red-400' : 'text-[#2EC4B6]'
-                      }`}
-                    >
-                      {formatCurrency(activePresPoint.buffer, true, currency, UNIT_FX_RATES)}
-                    </span>
-                  </div>
-                )}
               </div>
             </div>
           )}

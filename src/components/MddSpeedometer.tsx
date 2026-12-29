@@ -7,6 +7,7 @@ interface MddSpeedometerProps {
   healthStatus: LimitHealthStatus;
   limitLabel: string;
   ariaLabel?: string;
+  compact?: boolean;
 }
 
 const CX = 110;
@@ -55,6 +56,7 @@ export const MddSpeedometer: React.FC<MddSpeedometerProps> = ({
   healthStatus,
   limitLabel,
   ariaLabel,
+  compact = false,
 }) => {
   const clampedForNeedle = Math.max(0, Math.min(MAX_PCT, utilizationPct));
   const animatedPct = useSpring(clampedForNeedle, { stiffness: 150, damping: 20 });
@@ -95,7 +97,7 @@ export const MddSpeedometer: React.FC<MddSpeedometerProps> = ({
     <div className="mt-1 flex flex-col items-center">
       <svg
         viewBox="0 0 220 112"
-        className="w-full max-w-[205px] h-auto overflow-visible"
+        className={`w-full ${compact ? 'max-w-[172px]' : 'max-w-[205px]'} h-auto overflow-visible`}
         role="img"
         aria-label={ariaLabel ?? `Utilization gauge at ${utilizationPct.toFixed(1)}%`}
       >
@@ -199,10 +201,10 @@ export const MddSpeedometer: React.FC<MddSpeedometerProps> = ({
       </svg>
 
       <div className="-mt-1 flex items-baseline gap-1.5 tabular-nums">
-        <span className={`text-xl font-bold tracking-tight ${valueColorClass}`}>
+        <span className={`${compact ? 'text-lg' : 'text-xl'} font-bold tracking-tight ${valueColorClass}`}>
           {utilizationPct.toFixed(1)}%
         </span>
-        <span className="text-xs text-slate-500">/ {limitLabel}</span>
+        <span className={`${compact ? 'text-[11px]' : 'text-xs'} text-slate-500`}>/ {limitLabel}</span>
       </div>
     </div>
   );

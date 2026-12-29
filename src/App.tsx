@@ -20,6 +20,8 @@ import {
   Globe,
   Pencil,
   LogOut,
+  ArrowUpRight,
+  BarChart3,
 } from 'lucide-react';
 import { WorkbookData } from './utils/xlsxLite';
 import {
@@ -98,8 +100,9 @@ import {
 } from './utils/lakebaseApi';
 import type { LakebaseSyncState } from './components/LakebaseSyncCard';
 import { AiAssistantDrawer } from './components/AiAssistantDrawer';
+import { EntityDeepDiveView } from './components/EntityDeepDiveView';
 
-type ActiveTab = 'dashboard' | 'data-input';
+type ActiveTab = 'dashboard' | 'entity-deep-dive' | 'data-input';
 
 const STORAGE_LIMITS_KEY = 'great_entity_mdd_limits_v3';
 const STORAGE_LIMIT_UNITS_KEY = 'great_entity_mdd_limit_units_v1';
@@ -117,6 +120,7 @@ const STORAGE_PNL_SOURCE_KEY = 'great_pnl_source_v1';
 export default function App() {
   const auth = useEntraAuth();
   const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
+  const [deepDiveEntity, setDeepDiveEntity] = useState<string | null>(null);
   const [dataInputTarget, setDataInputTarget] = useState<{
     tab: 'import' | 'pnl' | 'market' | 'limits';
     subTab?: 'prices' | 'fx';
@@ -1582,12 +1586,26 @@ export default function App() {
     ? selectedEntity
     : 'PETRONAS Group';
 
+  const openEntityDeepDive = useCallback((entityName: string) => {
+    setDeepDiveEntity(entityName);
+    setActiveTab('entity-deep-dive');
+    setIsMobileMenuOpen(false);
+  }, []);
+
+  const resolvedDeepDiveEntity = useMemo(() => {
+    if (deepDiveEntity && entitySummaries.some((s) => s.entity === deepDiveEntity)) {
+      return deepDiveEntity;
+    }
+    return selectedEntity ?? entitySummaries[0]?.entity ?? null;
+  }, [deepDiveEntity, selectedEntity, entitySummaries]);
+
   const navItems: Array<{
     id: ActiveTab;
     label: string;
     icon: React.ComponentType<{ className?: string }>;
   }> = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+    { id: 'entity-deep-dive', label: 'Entity Deep Dive', icon: BarChart3 },
     { id: 'data-input', label: 'Data Input', icon: FileSpreadsheet },
   ];
 
@@ -1792,7 +1810,11 @@ export default function App() {
 
               <div className="flex items-center gap-2 min-w-0">
                 <h1 className="text-sm sm:text-base lg:text-lg font-bold text-slate-900 truncate">
-                  {activeTab === 'dashboard' ? 'P&L & Risk Dashboard' : 'Data Input'}
+                  {activeTab === 'dashboard'
+                    ? 'P&L & Risk Dashboard'
+                    : activeTab === 'entity-deep-dive'
+                      ? `${resolvedDeepDiveEntity ?? 'Entity'} Deep Dive`
+                      : 'Data Input'}
                 </h1>
                 <span className="hidden md:inline text-slate-300" aria-hidden="true">
                   ·
@@ -2019,6 +2041,25 @@ export default function App() {
                       },
                       busy: lakebaseBusy,
                     }}
+                  />
+                </motion.div>
+              ) : activeTab === 'entity-deep-dive' && resolvedDeepDiveEntity ? (
+                <motion.div
+                  key={`tab-entity-deep-dive-${resolvedDeepDiveEntity}`}
+                  initial={{ opacity: 0, x: 12 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  exit={{ opacity: 0, x: -12 }}
+                  transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                >
+                  <EntityDeepDiveView
+                    entity={resolvedDeepDiveEntity}
+                    entitySummaries={entitySummaries}
+                    records={records}
+                    currency={currency}
+                    fxRates={fxRates}
+                    historicalFxRows={historicalFxRows}
+                    onSelectEntity={(next) => setDeepDiveEntity(next)}
+                    onBack={() => setActiveTab('dashboard')}
                   />
                 </motion.div>
               ) : (
@@ -2522,7 +2563,7 @@ export default function App() {
                               currency,
                               UNIT_FX_RATES
                             )}
-                            className="mt-2.5 text-2xl font-bold tabular-nums text-red-600 tracking-tight"
+                            className="mt-2.5 text-2xl font-bold tabular-nums text-slate-950 tracking-tight"
                           >
                             {formatCurrency(
                               activeMddMetrics.maxDrawdownAmount,
@@ -2534,7 +2575,7 @@ export default function App() {
 
                           <div className="mt-2.5 flex items-center justify-between text-xs tabular-nums text-slate-500">
                             <span>
-                              Peak <strong className="text-slate-700">{activeMddMetrics.mddPeakDateLabel}</strong> → MDD <strong className="text-red-600">{activeMddMetrics.maxDrawdownDateLabel}</strong>
+                              Peak <strong className="text-slate-700">{activeMddMetrics.mddPeakDateLabel}</strong> → MDD <strong className="text-slate-950">{activeMddMetrics.maxDrawdownDateLabel}</strong>
                             </span>
                           </div>
                         </motion.div>
@@ -3080,15 +3121,22 @@ export default function App() {
                                 : 'text-[#007A76]';
 
                         return (
-                          <motion.button
+                          <motion.div
                             key={item.entity}
-                            type="button"
+                            role="button"
+                            tabIndex={0}
                             layout
                             onClick={() => handleEntityToggle(item.entity)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                handleEntityToggle(item.entity);
+                              }
+                            }}
                             whileHover={{ y: -2 }}
                             whileTap={{ scale: 0.99 }}
                             transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-                            className={`text-left rounded-2xl p-3 sm:p-4 border transition-all cursor-pointer ${
+                            className={`text-left rounded-2xl p-3 sm:p-4 border transition-all cursor-pointer flex flex-col ${
                               isSelected
                                 ? 'bg-slate-900 text-white border-[#00A19C] shadow-md ring-2 ring-[#00A19C]/35'
                                 : isDimmed
@@ -3212,7 +3260,131 @@ export default function App() {
                                 </span>
                               </div>
                             </div>
-                          </motion.button>
+
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openEntityDeepDive(item.entity);
+                              }}
+                              className={`mt-2.5 pt-2 border-t inline-flex items-center justify-center gap-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                                isSelected
+                                  ? 'border-slate-800 text-[#2EC4B6] hover:text-white'
+                                  : 'border-slate-100 text-[#007A76] hover:text-[#004E4B]'
+                              }`}
+                            >
+                              Deep Dive
+                              <ArrowUpRight className="w-3 h-3" />
+                            </button>
+                          </motion.div>
+                        );
+                      })}
+                    </div>
+                  </section>
+
+                  {/* 2b. All Entity Risk Speedometers */}
+                  <section aria-label="Entity Risk Speedometers" className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <h2 className="text-sm font-bold text-slate-800">
+                          All Entity Risk Speedometers
+                        </h2>
+                        <InfoTip text="Observed MDD utilization against each entity's assigned risk limit. Click Deep Dive to inspect Realized/Unrealized, Strategy, Physical/Paper, Desk, and Company." />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 items-stretch">
+                      {entitySummaries.map((item) => {
+                        const isSelected = selectedEntity === item.entity;
+                        const statusText =
+                          item.limitHealthStatus === 'breach'
+                            ? 'Breach'
+                            : item.limitHealthStatus === 'warning'
+                              ? 'Warning'
+                              : 'Within Limit';
+                        const statusColor =
+                          item.limitHealthStatus === 'breach'
+                            ? 'text-red-600'
+                            : item.limitHealthStatus === 'warning'
+                              ? 'text-amber-600'
+                              : 'text-[#007A76]';
+
+                        return (
+                          <div
+                            key={`speedo-${item.entity}`}
+                            className={`bg-white rounded-2xl shadow-sm px-4 py-3.5 border flex flex-col justify-between transition-all ${
+                              isSelected
+                                ? 'border-[#00A19C] ring-1 ring-[#00A19C]/30'
+                                : 'border-slate-200 hover:border-slate-300'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100 text-xs">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span className="font-bold text-slate-900 truncate">
+                                  {item.entity}
+                                </span>
+                                <span className="text-[11px] text-slate-400 truncate">
+                                  {getEntityLimitName(item.entity)}
+                                </span>
+                              </div>
+                              <span className={`font-semibold whitespace-nowrap shrink-0 ${statusColor}`}>
+                                {statusText}
+                              </span>
+                            </div>
+
+                            <div className="my-2 flex justify-center">
+                              <MddSpeedometer
+                                compact
+                                utilizationPct={item.mddUtilizationPct}
+                                healthStatus={item.limitHealthStatus}
+                                limitLabel={formatCurrency(
+                                  item.mddLimit,
+                                  true,
+                                  currency,
+                                  UNIT_FX_RATES
+                                )}
+                                ariaLabel={`${item.entity} MDD utilization at ${item.mddUtilizationPct.toFixed(1)}%`}
+                              />
+                            </div>
+
+                            <div className="pt-2.5 border-t border-slate-100 space-y-1.5 text-[11.5px] tabular-nums">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-slate-500">Observed MDD</span>
+                                <span className="font-bold text-slate-950">
+                                  {formatCurrency(
+                                    Math.abs(item.maxDrawdownAmount),
+                                    true,
+                                    currency,
+                                    UNIT_FX_RATES
+                                  )}
+                                </span>
+                              </div>
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-slate-500">Legroom</span>
+                                <span
+                                  className={`font-bold ${
+                                    item.remainingLegroom < 0 ? 'text-red-600' : 'text-[#007A76]'
+                                  }`}
+                                >
+                                  {formatCurrency(
+                                    item.remainingLegroom,
+                                    true,
+                                    currency,
+                                    UNIT_FX_RATES
+                                  )}
+                                </span>
+                              </div>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => openEntityDeepDive(item.entity)}
+                              className="mt-3 w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-xl bg-slate-50 hover:bg-[#E6F6F5] border border-slate-200 hover:border-[#00A19C]/50 text-xs font-semibold text-slate-700 hover:text-[#007A76] transition-colors cursor-pointer"
+                            >
+                              Deep Dive {item.entity}
+                              <ArrowUpRight className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         );
                       })}
                     </div>
@@ -3285,10 +3457,11 @@ export default function App() {
             aria-label="Mobile Navigation"
             className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 pb-safe"
           >
-            <div className="grid grid-cols-2 h-15">
+            <div className="grid grid-cols-3 h-15">
               {(
                 [
                   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+                  { id: 'entity-deep-dive', label: 'Deep Dive', icon: BarChart3 },
                   { id: 'data-input', label: 'Data Input', icon: FileSpreadsheet },
                 ] as const
               ).map(({ id, label, icon: Icon }) => {
